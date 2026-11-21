@@ -1,0 +1,346 @@
+// @ts-nocheck
+/**
+ * Pi provider extension: OpenCode Zen free models through a local bridge.
+ *
+ * Pi remains the harness. Every model request goes to the local bridge, which
+ * routes inference through the trusted local OpenCode server. Tool calls come
+ * back to Pi and are executed by Pi's tool runner.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+import {
+  BRIDGE_HOST,
+  BRIDGE_PORT,
+  BRIDGE_VERSION,
+  THINKING_LEVELS,
+  discoverModels,
+  readService,
+} from "./lib.mjs";
+
+const PROVIDER_ID = "opencode-free";
+const PROVIDER_NAME = "OpenCode Zen Free (local bridge)";
+const AGENT_DIR =
+  process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+const LOG_FILE =
+  process.env.OPENCODE_FREE_LOG ||
+  path.join(AGENT_DIR, "opencode-free-bridge.log");
+const PID_FILE = path.join(AGENT_DIR, "opencode-free-bridge.pid");
+
+let extensionDir = path.join(AGENT_DIR, "extensions", "opencode-free");
+try {
+  extensionDir = path.dirname(fileURLToPath(import.meta.url));
+} catch {
+  // Fall back to the standard global extension location.
+}
+
+let discoveryNote = "";
+let discoveryError = "";
+let registeredModels = [];
+
+/**
+ * Every registered free model must declare a thinkingLevelMap. Models without
+ * reasoning variants explicitly mark all levels unsupported.
+ */
+function withThinkingMetadata(model) {
+  return {
+    ...model,
+    thinkingLevelMap:
+      model.thinkingLevelMap ?? {
+        off: null,
+        minimal: null,
+        low: null,
+        medium: null,
+        high: null,
+        xhigh: null,
+        max: null,
+      },
+  };
+}
+
+/**
+ * Fetch the complete free-model catalog from the local OpenCode server.
+ *
+ * No model IDs are hard-coded. A failed refresh keeps the last successful list
+ * (if any) and records the real error for the status commands.
+ */
+async function loadLiveModels() {
+  try {
+    const models = await discoverModels();
+    registeredModels = models.map(withThinkingMetadata);
+    discoveryNote = `live catalog (${registeredModels.length} free model(s))`;
+    discoveryError = "";
+    return true;
+  } catch (error) {
+    discoveryNote =
+      registeredModels.length > 0
+        ? "live catalog unavailable; keeping last successful list"
+        : "live catalog unavailable";
+    discoveryError = error instanceof Error ? error.message : String(error);
+    return false;
+  }
+}
+
+function registerProvider(pi) {
+  pi.registerProvider(PROVIDER_ID, {
+    name: PROVIDER_NAME,
+    baseUrl: `${bridgeUrl()}/v1`,
+    apiKey: "local-bridge",
+    api: "openai-completions",
+    models: registeredModels,
+  });
+}
+
+function bridgeUrl() {
+  return `http://${BRIDGE_HOST}:${BRIDGE_PORT}`;
+}
+
+async function bridgeHealth() {
+  try {
+    const response = await fetch(`${bridgeUrl()}/health`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!response.ok) return null;
+    const health = await response.json();
+    return health?.bridge === "opencode-free" ? health : null;
+  } catch {
+    return null;
+  }
+}
+
+function bridgeLogTail(lines = 12) {
+  try {
+    const content = fs.readFileSync(LOG_FILE, "utf8").trimEnd().split("\n");
+    return content.slice(-lines).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+async function ensureBridge(ctx) {
+  let health = await bridgeHealth();
+  if (health) {
+    if (!health.opencode) {
+      ctx.ui.notify(
+        "OpenCode Free bridge is running, but the OpenCode server is not reachable. Run: opencode service start",
+        "warning",
+      );
+    }
+    return;
+  }
+
+  const bridgePath = path.join(extensionDir, "bridge.mjs");
+  if (!fs.existsSync(bridgePath)) {
+    ctx.ui.notify(`OpenCode Free bridge not found at ${bridgePath}`, "error");
+    return;
+  }
+
+  let output: number | undefined;
+  try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    output = fs.openSync(LOG_FILE, "a");
+    const child = spawn(process.execPath, [bridgePath], {
+      detached: true,
+      stdio: ["ignore", output, output],
+      env: {
+        ...process.env,
+        OPENCODE_FREE_PORT: String(BRIDGE_PORT),
+      },
+    });
+    child.unref();
+  } catch (error) {
+    ctx.ui.notify(`Failed to start OpenCode Free bridge: ${error.message}`, "error");
+    return;
+  } finally {
+    if (output !== undefined) {
+      try {
+        fs.closeSync(output);
+      } catch {
+        // Ignore close failures.
+      }
+    }
+  }
+
+  for (let attempt = 0; attempt < 50; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    health = await bridgeHealth();
+    if (health) {
+      if (!health.opencode) {
+        ctx.ui.notify(
+          "OpenCode Free bridge started, but the OpenCode server is not reachable. Run: opencode service start",
+          "warning",
+        );
+      }
+      return;
+    }
+  }
+
+  const tail = bridgeLogTail();
+  ctx.ui.notify(
+    `OpenCode Free bridge did not become healthy. See ${LOG_FILE}${tail ? `\n\n${tail}` : ""}`,
+    "error",
+  );
+}
+
+function isBridgePid(pid: number) {
+  try {
+    const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+    return cmdline.includes("bridge.mjs") && cmdline.includes("opencode-free");
+  } catch {
+    // /proc is Linux-only. Fall back to a liveness check elsewhere.
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function stopBridge() {
+  try {
+    const pid = Number(fs.readFileSync(PID_FILE, "utf8").trim());
+    if (!Number.isFinite(pid) || pid <= 1) return;
+    if (!isBridgePid(pid)) {
+      fs.rmSync(PID_FILE, { force: true });
+      return;
+    }
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // Not running or no PID file.
+  }
+}
+
+async function statusText() {
+  const health = await bridgeHealth();
+  const lines = [];
+  lines.push(`Provider: ${PROVIDER_ID}`);
+  lines.push(`Bridge: ${bridgeUrl()} ${health ? "UP" : "DOWN"}`);
+  if (health) {
+    lines.push(`Bridge version: ${health.version}`);
+    lines.push(`OpenCode server: ${health.serviceUrl || "unknown"} ${health.opencode ? "reachable" : "UNREACHABLE"}`);
+  }
+  lines.push(`Models registered: ${registeredModels.length}`);
+  for (const model of registeredModels) {
+    lines.push(`  - ${model.id} (context ${model.contextWindow}, max ${model.maxTokens})`);
+  }
+  if (discoveryNote) lines.push(`Discovery: ${discoveryNote}`);
+  if (discoveryError) lines.push(`Discovery error: ${discoveryError}`);
+  try {
+    const service = readService();
+    lines.push(`Service file: ${service.url}`);
+  } catch (error) {
+    lines.push(`Service file: ${error.message}`);
+  }
+  const tail = bridgeLogTail(8);
+  if (tail) lines.push(`Recent bridge log:\n${tail}`);
+  return lines.join("\n");
+}
+
+export default async function (pi: ExtensionAPI) {
+  await loadLiveModels();
+  registerProvider(pi);
+
+  pi.on("session_start", async (_event, ctx) => {
+    await ensureBridge(ctx);
+
+    const refreshed = await loadLiveModels();
+    if (refreshed) {
+      registerProvider(pi);
+      if (registeredModels.length === 0) {
+        ctx.ui.notify("The live OpenCode catalog returned no free models.", "warning");
+      }
+    } else {
+      ctx.ui.notify(`Live OpenCode model discovery failed: ${discoveryError}`, "warning");
+    }
+  });
+
+  pi.registerCommand("opencode-free", {
+    description: "Show, refresh, restart, or stop the OpenCode Free local bridge",
+    handler: async (args, ctx) => {
+      const action = String(args || "").trim().toLowerCase();
+      if (action === "refresh") {
+        const refreshed = await loadLiveModels();
+        if (refreshed) registerProvider(pi);
+        ctx.ui.notify(
+          refreshed ? await statusText() : `Live model discovery failed: ${discoveryError}`,
+          refreshed ? "info" : "error",
+        );
+        return;
+      }
+      if (action === "restart") {
+        ctx.ui.notify("Restarting OpenCode Free bridge...", "info");
+        stopBridge();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await ensureBridge(ctx);
+        const refreshed = await loadLiveModels();
+        if (refreshed) registerProvider(pi);
+        ctx.ui.notify(await statusText(), "info");
+        return;
+      }
+      if (action === "stop") {
+        stopBridge();
+        ctx.ui.notify("OpenCode Free bridge stopped.", "info");
+        return;
+      }
+      ctx.ui.notify(await statusText(), "info");
+    },
+  });
+
+  pi.registerCommand("opencode-free-models", {
+    description: "List the live free models registered from the OpenCode catalog",
+    handler: async (_args, ctx) => {
+      const lines = registeredModels.map((model) => {
+        const levels = model.reasoning
+          ? THINKING_LEVELS.filter((level) => model.thinkingLevelMap?.[level] !== null).join(",")
+          : "off";
+        return `${model.id}  —  ${model.name}  (context ${model.contextWindow}, max ${model.maxTokens}; thinking: ${levels})`;
+      });
+      const body =
+        registeredModels.length > 0
+          ? `${registeredModels.length} live free model(s):\n${lines.join("\n")}`
+          : `No live free models registered.${discoveryError ? `\nDiscovery error: ${discoveryError}` : ""}`;
+      ctx.ui.notify(
+        `${body}\n\nBridge: ${bridgeUrl()} (v${BRIDGE_VERSION})`,
+        registeredModels.length > 0 ? "info" : "warning",
+      );
+    },
+  });
+
+  pi.registerCommand("set-thinking", {
+    description: "Set the thinking level (off|minimal|low|medium|high|xhigh|max)",
+    getArgumentCompletions: (argumentPrefix) => {
+      const prefix = String(argumentPrefix || "").toLowerCase();
+      return THINKING_LEVELS.filter((level) => level.startsWith(prefix)).map((level) => ({
+        value: level,
+        label: level,
+        description: `Set thinking level to ${level}`,
+      }));
+    },
+    handler: async (args, ctx) => {
+      const level = String(args || "").trim().toLowerCase();
+      if (!level) {
+        ctx.ui.notify(
+          `Current thinking level: ${pi.getThinkingLevel()}\nUsage: /set-thinking <${THINKING_LEVELS.join("|")}>`,
+          "info",
+        );
+        return;
+      }
+      if (!THINKING_LEVELS.includes(level)) {
+        ctx.ui.notify(
+          `Unknown thinking level "${level}". Use one of: ${THINKING_LEVELS.join(", ")}.`,
+          "error",
+        );
+        return;
+      }
+      pi.setThinkingLevel(level);
+      ctx.ui.notify(`Thinking level set to ${level}.`, "info");
+    },
+  });
+}

@@ -1,0 +1,25 @@
+# Dependencies (this project has none, but keep the directory ignored)
+node_modules/
+
+# Logs and runtime state
+*.log
+*.pid
+.opencode-free/
+coverage/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Build output
+dist/
+build/

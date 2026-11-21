@@ -1,0 +1,698 @@
+#!/usr/bin/env node
+/**
+ * OpenCode Free bridge: a tiny, dependency-free OpenAI-compatible endpoint
+ * backed by a locally running OpenCode server.
+ *
+ * Pi speaks OpenAI Chat Completions to this process. This process discovers the
+ * trusted local OpenCode server from ~/.local/state/opencode/service.json,
+ * creates an inference-only session, and translates the response back to
+ * OpenAI SSE. Pi executes every tool call; OpenCode only performs inference.
+ */
+
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+
+import {
+  BRIDGE_HOST,
+  BRIDGE_PORT,
+  BRIDGE_VERSION,
+  buildPrompt,
+  discoverModels,
+  fetchModels,
+  formatServerError,
+  isFreeModel,
+  isRateLimitError,
+  isReasoningRejection,
+  mapThinkingToReasoningEffort,
+  normalizeThinkingLevel,
+  openaiError,
+  opencodeFetch,
+  parseModelOutput,
+  readService,
+  toOpenAIUsage,
+  variantForEffort,
+} from "./lib.mjs";
+
+const AGENT_DIR =
+  process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+const LOG_FILE =
+  process.env.OPENCODE_FREE_LOG ||
+  path.join(AGENT_DIR, "opencode-free-bridge.log");
+const PID_FILE = path.join(AGENT_DIR, "opencode-free-bridge.pid");
+const DEBUG = process.env.OPENCODE_FREE_DEBUG === "1";
+const GENERATE_TIMEOUT_MS = Number(process.env.OPENCODE_FREE_TIMEOUT_MS || 180000);
+const RETRY_EMPTY = process.env.OPENCODE_FREE_RETRY_EMPTY !== "0";
+
+function log(level, message) {
+  const line = `${new Date().toISOString()} [${level}] ${message}\n`;
+  try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    fs.appendFileSync(LOG_FILE, line);
+  } catch {
+    // Logging must never break a request.
+  }
+  if (DEBUG || level === "ERROR") {
+    try {
+      process.stderr.write(line);
+    } catch {
+      // Ignore stderr failures.
+    }
+  }
+}
+
+function setCors(response) {
+  response.setHeader("access-control-allow-origin", "*");
+  response.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+  response.setHeader("access-control-allow-headers", "content-type, authorization");
+}
+
+function sendJson(response, status, payload) {
+  const body = JSON.stringify(payload);
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+  });
+  response.end(body);
+}
+
+function readBody(request, limit = 25 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error(`request body too large (${size} bytes)`));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      if (!text.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(text));
+      } catch (error) {
+        reject(new Error(`invalid JSON request body: ${error.message}`));
+      }
+    });
+    request.on("error", reject);
+  });
+}
+
+/**
+ * Split `model` into the OpenCode model ID and an optional thinking suffix.
+ *
+ * Pi normally resolves `provider/model:level` itself and sends reasoning_effort
+ * separately, but direct OpenAI-compatible clients may put the level in the
+ * model field. Supporting both keeps the bridge usable on its own.
+ */
+function parseModelField(value) {
+  let id = String(value || "").trim();
+  if (id.startsWith("opencode-free/")) id = id.slice("opencode-free/".length);
+  if (id.startsWith("opencode/")) id = id.slice("opencode/".length);
+
+  let thinkingLevel = null;
+  const colon = id.lastIndexOf(":");
+  if (colon > 0) {
+    const suffix = id.slice(colon + 1).trim();
+    if (suffix && !suffix.includes("/")) {
+      thinkingLevel = normalizeThinkingLevel(suffix);
+      id = id.slice(0, colon);
+    }
+  }
+
+  return { modelId: id, thinkingLevel };
+}
+
+function callId() {
+  return "call_" + randomUUID().replace(/-/g, "").slice(0, 24);
+}
+
+function chunkText(text, size = 160) {
+  const chunks = [];
+  const characters = Array.from(text);
+  for (let index = 0; index < characters.length; index += size) {
+    chunks.push(characters.slice(index, index + size).join(""));
+  }
+  return chunks;
+}
+
+function sse(response, payload) {
+  response.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+function baseChunk(id, model) {
+  return {
+    id,
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model,
+  };
+}
+
+function writeStream(response, id, model, parsed, usage) {
+  response.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+
+  const base = baseChunk(id, model);
+  sse(response, {
+    ...base,
+    choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
+  });
+
+  if (parsed.type === "tool_call" || parsed.type === "tool_calls") {
+    const calls = parsed.type === "tool_call" ? [parsed] : parsed.calls;
+    calls.forEach((call, index) => {
+      sse(response, {
+        ...base,
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  index,
+                  id: call.id || callId(),
+                  type: "function",
+                  function: {
+                    name: call.name,
+                    arguments: JSON.stringify(call.arguments ?? {}),
+                  },
+                },
+              ],
+            },
+            finish_reason: null,
+          },
+        ],
+      });
+    });
+    sse(response, {
+      ...base,
+      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+    });
+  } else {
+    for (const chunk of chunkText(parsed.text || "")) {
+      sse(response, {
+        ...base,
+        choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
+      });
+    }
+    sse(response, {
+      ...base,
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    });
+  }
+
+  if (usage) {
+    sse(response, { ...base, choices: [], usage });
+  }
+  response.write("data: [DONE]\n\n");
+  response.end();
+}
+
+function writeCompletion(response, id, model, parsed, usage) {
+  const isToolCall = parsed.type === "tool_call" || parsed.type === "tool_calls";
+  const calls = isToolCall ? (parsed.type === "tool_call" ? [parsed] : parsed.calls) : [];
+  const message = isToolCall
+    ? {
+        role: "assistant",
+        content: null,
+        tool_calls: calls.map((call) => ({
+          id: call.id || callId(),
+          type: "function",
+          function: {
+            name: call.name,
+            arguments: JSON.stringify(call.arguments ?? {}),
+          },
+        })),
+      }
+    : { role: "assistant", content: parsed.text || "" };
+
+  sendJson(response, 200, {
+    id,
+    object: "chat.completion",
+    created: Math.floor(Date.now() / 1000),
+    model,
+    choices: [
+      {
+        index: 0,
+        message,
+        finish_reason: isToolCall ? "tool_calls" : "stop",
+      },
+    ],
+    usage,
+  });
+}
+
+async function createSession(service, model, variant) {
+  const modelRef = { id: model.modelID || model.id, providerID: model.providerID };
+  if (variant) modelRef.variant = variant;
+
+  const response = await opencodeFetch(service, "/api/session", {
+    method: "POST",
+    body: JSON.stringify({
+      title: "Pi bridge inference",
+      agent: "build",
+      model: modelRef,
+    }),
+  });
+  if (!response.ok || !response.data?.data?.id) {
+    const error = new Error(
+      `OpenCode session creation failed (HTTP ${response.status}): ${formatServerError(response.data)}`,
+    );
+    error.status = response.status;
+    error.data = response.data;
+    throw error;
+  }
+  return response.data.data.id;
+}
+
+async function deleteSession(service, sessionId) {
+  if (!sessionId) return;
+  try {
+    await opencodeFetch(service, `/api/session/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+async function generate(service, sessionId, prompt, signal, reasoningEffort) {
+  const payload = { prompt };
+  if (reasoningEffort) payload.reasoning_effort = reasoningEffort;
+
+  const response = await opencodeFetch(
+    service,
+    `/api/session/${encodeURIComponent(sessionId)}/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    },
+  );
+  if (!response.ok) {
+    const error = new Error(
+      `OpenCode generation failed (HTTP ${response.status}): ${formatServerError(response.data)}`,
+    );
+    error.status = response.status;
+    error.data = response.data;
+    throw error;
+  }
+  return response.data?.data || {};
+}
+
+async function handleChat(request, response, body) {
+  const requestId = "chatcmpl-" + randomUUID().replace(/-/g, "").slice(0, 24);
+  const startedAt = Date.now();
+  const parsedModel = parseModelField(body.model);
+  const modelId = parsedModel.modelId;
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const tools = Array.isArray(body.tools) ? body.tools : [];
+  const wantsStream = body.stream === true;
+  const requestedThinking =
+    parsedModel.thinkingLevel ||
+    normalizeThinkingLevel(body.thinking_level) ||
+    normalizeThinkingLevel(body.reasoning_effort);
+
+  if (!modelId) {
+    return sendJson(
+      response,
+      400,
+      openaiError("Missing required field: model", "invalid_request_error", "invalid_request_error"),
+    );
+  }
+  if (messages.length === 0) {
+    return sendJson(
+      response,
+      400,
+      openaiError("Missing required field: messages", "invalid_request_error", "invalid_request_error"),
+    );
+  }
+
+  log(
+    "INFO",
+    `request ${requestId} model=${modelId} messages=${messages.length} tools=${tools.length} stream=${wantsStream}`,
+  );
+
+  let service;
+  try {
+    service = readService();
+  } catch (error) {
+    log("ERROR", `request ${requestId} service unavailable: ${error.message}`);
+    return sendJson(
+      response,
+      503,
+      openaiError(error.message, "service_unavailable", "server_error"),
+    );
+  }
+
+  let catalog;
+  try {
+    catalog = await fetchModels(service);
+  } catch (error) {
+    log("ERROR", `request ${requestId} catalog failed: ${error.message}`);
+    return sendJson(
+      response,
+      502,
+      openaiError(
+        `${error.message}. The bridge discovered ${service.url} but could not read its model catalog.`,
+        "catalog_unavailable",
+        "server_error",
+      ),
+    );
+  }
+
+  const model = catalog.find(
+    (candidate) =>
+      candidate.providerID === "opencode" &&
+      (candidate.modelID === modelId || candidate.id === modelId),
+  );
+  if (!model || !isFreeModel(model)) {
+    const available = catalog.filter(isFreeModel).map((candidate) => candidate.modelID || candidate.id);
+    log("ERROR", `request ${requestId} unknown or non-free model ${modelId}`);
+    return sendJson(
+      response,
+      404,
+      openaiError(
+        `Unknown free model "${modelId}". Available free models: ${available.join(", ") || "(none)"}`,
+        "model_not_found",
+        "invalid_request_error",
+        "model",
+      ),
+    );
+  }
+
+  const availableToolNames = new Set(
+    tools.map((tool) => tool?.function?.name || tool?.name).filter(Boolean),
+  );
+  const prompt = buildPrompt(messages, tools);
+  log(
+    "INFO",
+    `request ${requestId} resolved model=${model.modelID || model.id} provider=${model.providerID} promptChars=${prompt.length} toolNames=${[...availableToolNames].join(",") || "(none)"}`,
+  );
+
+  let reasoningEffort = mapThinkingToReasoningEffort(
+    requestedThinking,
+    model.modelID || model.id,
+  );
+  let variant = variantForEffort(model, reasoningEffort);
+  log(
+    "INFO",
+    `request ${requestId} thinking=${requestedThinking ?? "default"} reasoning_effort=${reasoningEffort ?? "off"} variant=${variant ?? "default"}`,
+  );
+  if (DEBUG) {
+    log(
+      "DEBUG",
+      `request ${requestId} reasoning_effort: '${reasoningEffort ?? ""}' variant: '${variant ?? ""}'`,
+    );
+  }
+
+  const abortController = new AbortController();
+  const timeout = setTimeout(() => {
+    abortController.abort(new Error("OpenCode generation timed out"));
+  }, GENERATE_TIMEOUT_MS);
+
+  let sessionId;
+  try {
+    try {
+      sessionId = await createSession(service, model, variant);
+    } catch (error) {
+      if (variant && isReasoningRejection(error)) {
+        log(
+          "WARN",
+          `request ${requestId} OpenCode rejected variant "${variant}" (${formatServerError(error.data)}); retrying once without reasoning_effort`,
+        );
+        if (DEBUG) {
+          log("DEBUG", `request ${requestId} retry reasoning_effort: '(omitted)'`);
+        }
+        variant = undefined;
+        reasoningEffort = null;
+        sessionId = await createSession(service, model, undefined);
+      } else {
+        throw error;
+      }
+    }
+    log("INFO", `request ${requestId} opencodeSession=${sessionId}`);
+
+    let result;
+    try {
+      result = await generate(
+        service,
+        sessionId,
+        prompt,
+        abortController.signal,
+        reasoningEffort,
+      );
+    } catch (error) {
+      if (reasoningEffort && isReasoningRejection(error)) {
+        log(
+          "WARN",
+          `request ${requestId} OpenCode rejected reasoning_effort "${reasoningEffort}" (${formatServerError(error.data)}); retrying once without reasoning_effort`,
+        );
+        if (DEBUG) {
+          log("DEBUG", `request ${requestId} retry reasoning_effort: '(omitted)'`);
+        }
+        await deleteSession(service, sessionId);
+        reasoningEffort = null;
+        variant = undefined;
+        sessionId = await createSession(service, model, undefined);
+        result = await generate(
+          service,
+          sessionId,
+          prompt,
+          abortController.signal,
+          null,
+        );
+      } else {
+        throw error;
+      }
+    }
+
+    let text = String(result.text || "");
+    if (!text.trim() && RETRY_EMPTY) {
+      log("WARN", `request ${requestId} empty response; retrying once with a protocol reminder`);
+      const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
+      result = await generate(
+        service,
+        sessionId,
+        retryPrompt,
+        abortController.signal,
+        reasoningEffort,
+      );
+      text = String(result.text || "");
+    }
+
+    const usage = toOpenAIUsage(result.tokens);
+    const parsed = parseModelOutput(text, availableToolNames);
+    log(
+      "INFO",
+      `request ${requestId} response type=${parsed.type} chars=${(parsed.text || "").length} tools=${parsed.type === "tool_call" ? parsed.name : parsed.type === "tool_calls" ? parsed.calls.map((call) => call.name).join(",") : ""} durationMs=${Date.now() - startedAt}`,
+    );
+    if (DEBUG) {
+      log("DEBUG", `request ${requestId} response preview=${JSON.stringify(text.slice(0, 500))}`);
+    }
+
+    if (parsed.type === "empty") {
+      return sendJson(
+        response,
+        502,
+        openaiError(
+          "The OpenCode backend returned an empty response. The model may have attempted a disabled native tool. Retry the request, or try another free model.",
+          "empty_response",
+          "server_error",
+        ),
+      );
+    }
+
+    if (wantsStream) {
+      writeStream(response, requestId, modelId, parsed, usage);
+    } else {
+      writeCompletion(response, requestId, modelId, parsed, usage);
+    }
+  } catch (error) {
+    const aborted = abortController.signal.aborted;
+    const message = aborted
+      ? `OpenCode generation timed out after ${GENERATE_TIMEOUT_MS} ms`
+      : error.message || String(error);
+    log("ERROR", `request ${requestId} failed: ${message}`);
+
+    if (aborted && sessionId) {
+      try {
+        await opencodeFetch(
+          service,
+          `/api/session/${encodeURIComponent(sessionId)}/interrupt`,
+          { method: "POST", signal: AbortSignal.timeout(5000) },
+        );
+      } catch {
+        // Best-effort.
+      }
+    }
+
+    if (error.data && isRateLimitError(error.data)) {
+      return sendJson(
+        response,
+        429,
+        openaiError(
+          `${formatServerError(error.data)} The free-tier quota is enforced by the local OpenCode server. It resets automatically; try another free model or check again later.`,
+          "rate_limit_exceeded",
+          "rate_limit_error",
+        ),
+      );
+    }
+
+    return sendJson(
+      response,
+      502,
+      openaiError(
+        `${message}. Ensure the OpenCode background service is running: opencode service status`,
+        "opencode_error",
+        "server_error",
+      ),
+    );
+  } finally {
+    clearTimeout(timeout);
+    if (sessionId) await deleteSession(service, sessionId);
+  }
+}
+
+async function handleModels(response) {
+  try {
+    const models = await discoverModels();
+    const now = Math.floor(Date.now() / 1000);
+    sendJson(response, 200, {
+      object: "list",
+      data: models.map((model) => ({
+        id: model.id,
+        object: "model",
+        created: now,
+        owned_by: "opencode-free",
+        name: model.name,
+        context_window: model.contextWindow,
+        max_tokens: model.maxTokens,
+        capabilities: { tools: true, input: model.input },
+      })),
+    });
+  } catch (error) {
+    sendJson(
+      response,
+      502,
+      openaiError(`Could not list models: ${error.message}`, "catalog_unavailable", "server_error"),
+    );
+  }
+}
+
+async function handleHealth(response) {
+  let opencode = false;
+  let serviceUrl = null;
+  try {
+    const service = readService();
+    serviceUrl = service.url;
+    const probe = await opencodeFetch(service, "/api/info", {
+      signal: AbortSignal.timeout(1500),
+    });
+    opencode = probe.ok;
+  } catch {
+    // Keep health green for the bridge process itself; expose OpenCode state.
+  }
+  sendJson(response, 200, {
+    ok: true,
+    bridge: "opencode-free",
+    version: BRIDGE_VERSION,
+    pid: process.pid,
+    opencode,
+    serviceUrl,
+    logFile: LOG_FILE,
+  });
+}
+
+const server = http.createServer(async (request, response) => {
+  setCors(response);
+  if (request.method === "OPTIONS") {
+    response.writeHead(204);
+    response.end();
+    return;
+  }
+
+  const url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
+
+  try {
+    if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
+      return await handleHealth(response);
+    }
+    if (request.method === "GET" && (url.pathname === "/v1/models" || url.pathname === "/models")) {
+      return await handleModels(response);
+    }
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/v1/chat/completions" || url.pathname === "/chat/completions")
+    ) {
+      const body = await readBody(request);
+      return await handleChat(request, response, body);
+    }
+    sendJson(response, 404, openaiError(`No route for ${request.method} ${url.pathname}`, "not_found"));
+  } catch (error) {
+    log("ERROR", `unhandled ${request.method} ${url.pathname}: ${error.message}`);
+    if (!response.headersSent) {
+      sendJson(response, 500, openaiError(error.message || String(error), "internal_error"));
+    } else {
+      response.end();
+    }
+  }
+});
+
+function shutdown(signal) {
+  log("INFO", `received ${signal}; shutting down`);
+  try {
+    fs.unlinkSync(PID_FILE);
+  } catch {
+    // Ignore.
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("uncaughtException", (error) => {
+  log("ERROR", `uncaughtException: ${error.stack || error.message}`);
+});
+process.on("unhandledRejection", (error) => {
+  log("ERROR", `unhandledRejection: ${error?.stack || error}`);
+});
+
+server.listen(BRIDGE_PORT, BRIDGE_HOST, () => {
+  try {
+    fs.mkdirSync(path.dirname(PID_FILE), { recursive: true });
+    fs.writeFileSync(PID_FILE, String(process.pid));
+  } catch {
+    // Ignore.
+  }
+  log("INFO", `OpenCode Free bridge ${BRIDGE_VERSION} listening on http://${BRIDGE_HOST}:${BRIDGE_PORT}`);
+  if (DEBUG) {
+    process.stderr.write(
+      `OpenCode Free bridge listening on http://${BRIDGE_HOST}:${BRIDGE_PORT}\n`,
+    );
+  }
+});
+
+server.on("error", (error) => {
+  log("ERROR", `server error: ${error.stack || error.message}`);
+  if (error.code === "EADDRINUSE") {
+    process.stderr.write(
+      `Port ${BRIDGE_PORT} is already in use. Set OPENCODE_FREE_PORT to a free port, or stop the existing bridge.\n`,
+    );
+  }
+  process.exit(1);
+});
