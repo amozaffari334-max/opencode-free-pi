@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const BRIDGE_VERSION = "2.0.0";
+export const BRIDGE_VERSION = "2.1.0";
 /** The bridge is loopback-only by design. */
 export const BRIDGE_HOST = "127.0.0.1";
 export const BRIDGE_PORT = Number(process.env.OPENCODE_FREE_PORT || 8787);
@@ -103,62 +103,12 @@ export function normalizeThinkingLevel(value) {
   return level || null;
 }
 
-/** Classify a model ID into a thinking family. */
-export function modelThinkingFamily(modelId) {
-  const id = String(modelId || "").toLowerCase();
-  if (/deepseek/.test(id)) return "deepseek";
-  if (/muse|spark/.test(id)) return "muse";
-  return "generic";
-}
-
-/**
- * Map a Pi thinking level to an OpenCode reasoning_effort value.
- *
- * Family rules:
- *   deepseek: off -> omit, minimal/low -> low, medium/high -> high,
- *             xhigh/max -> max
- *   muse:     minimal..xhigh -> same value, max -> omit
- *   generic:  off -> omit, everything else -> same value
- *
- * The second argument may be a model ID or a family name. It defaults to
- * "deepseek" so the documented one-argument form uses the primary free family.
- * Unknown levels pass through so OpenCode can reject them and the bridge's
- * one-shot fallback can be exercised.
- */
-export function mapThinkingToReasoningEffort(thinkingLevel, modelOrFamily = "deepseek") {
-  const level = normalizeThinkingLevel(thinkingLevel);
-  if (!level || level === "off") return null;
-
-  const family = modelThinkingFamily(modelOrFamily);
-  if (family === "deepseek") {
-    if (level === "minimal" || level === "low") return "low";
-    if (level === "medium" || level === "high") return "high";
-    if (level === "xhigh" || level === "max") return "max";
-    return level;
-  }
-  if (family === "muse") {
-    if (level === "max") return null;
-    return level;
-  }
-  return level;
-}
-
-/** Ordered effort scale used to pick the nearest available variant. */
-const EFFORT_RANK = {
-  none: 0,
-  off: 0,
-  minimal: 1,
-  low: 2,
-  medium: 3,
-  high: 4,
-  xhigh: 5,
-  max: 6,
-};
-
 /** Variants advertised by OpenCode for a model. */
 export function modelVariants(model) {
   return Array.isArray(model?.variants)
-    ? model.variants.filter((variant) => variant && (variant.id || variant.settings?.reasoningEffort))
+    ? model.variants.filter(
+        (variant) => variant && (variant.id || variant.settings?.reasoningEffort),
+      )
     : [];
 }
 
@@ -167,38 +117,29 @@ export function variantEffort(variant) {
   return normalizeThinkingLevel(variant?.settings?.reasoningEffort ?? variant?.id);
 }
 
-/**
- * Resolve an effort to an OpenCode variant ID.
- *
- * Exact matches win. Known efforts fall back to the nearest variant, preferring
- * the higher one on a tie. Unknown efforts pass through unchanged so OpenCode
- * can reject them; the bridge then retries once without reasoning controls.
- */
-export function variantForEffort(model, effort) {
-  const target = normalizeThinkingLevel(effort);
-  if (!target) return undefined;
+/** The stable identifier OpenCode uses for a variant. */
+function variantId(variant) {
+  return variant?.id ?? variantEffort(variant);
+}
 
-  const variants = modelVariants(model);
-  if (variants.length === 0) return undefined;
+/** Treat OpenCode's "none" and Pi's "off" as the same level. */
+function levelsMatch(a, b) {
+  const left = normalizeThinkingLevel(a);
+  const right = normalizeThinkingLevel(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  return (left === "off" && right === "none") || (left === "none" && right === "off");
+}
 
-  const exact = variants.find(
-    (variant) => variant.id === effort || variant.id === target || variantEffort(variant) === target,
+/** Find the exact OpenCode variant for a Pi thinking level. */
+export function variantForLevel(model, level) {
+  const target = normalizeThinkingLevel(level);
+  if (!target) return null;
+  return (
+    modelVariants(model).find(
+      (variant) => variantId(variant) === target || levelsMatch(variantEffort(variant), target),
+    ) ?? null
   );
-  if (exact) return exact.id;
-
-  const targetRank = EFFORT_RANK[target];
-  if (targetRank === undefined) return effort;
-
-  const ranked = variants
-    .map((variant) => ({ id: variant.id, rank: EFFORT_RANK[variantEffort(variant)] }))
-    .filter((entry) => entry.id && entry.rank !== undefined)
-    .sort((a, b) => {
-      const distance = Math.abs(a.rank - targetRank) - Math.abs(b.rank - targetRank);
-      if (distance !== 0) return distance;
-      return (a.rank >= targetRank ? 0 : 1) - (b.rank >= targetRank ? 0 : 1);
-    });
-
-  return ranked[0]?.id ?? effort;
 }
 
 /** A thinking map that declares every level unsupported. */
@@ -215,41 +156,73 @@ export function allNullThinkingLevelMap() {
 }
 
 /**
- * Build Pi's per-model thinkingLevelMap from OpenCode's variants.
+ * Build Pi's per-model thinkingLevelMap from OpenCode's live variants.
  *
- * `off` is supported and omits reasoning controls unless the model has an
- * explicit "none"/"off" variant. The extended levels (xhigh/max) are only
- * declared when the model actually exposes a matching variant; unsupported
- * levels are explicitly null so Pi clamps them instead of sending them.
+ * Only levels OpenCode advertises are mapped. Unsupported levels are null so Pi
+ * clamps them to a supported level instead of sending an invented effort. "off"
+ * is supported by omitting reasoning controls unless OpenCode exposes an
+ * explicit "none"/"off" variant.
  */
 export function thinkingLevelMapForModel(model) {
   const variants = modelVariants(model);
   if (variants.length === 0) return allNullThinkingLevelMap();
 
-  const modelId = String(model?.modelID || model?.id || "");
   const map = {};
+  const offVariant = variantForLevel(model, "off");
+  map.off = offVariant ? variantId(offVariant) : undefined;
 
-  const noneVariant = variants.find((variant) => ["none", "off"].includes(variantEffort(variant)));
-  map.off = noneVariant ? noneVariant.id : undefined;
-
-  for (const level of ["minimal", "low", "medium", "high"]) {
-    const effort = mapThinkingToReasoningEffort(level, modelId);
-    map[level] = effort === null ? null : variantForEffort(model, effort) ?? null;
-  }
-
-  for (const level of ["xhigh", "max"]) {
-    const effort = mapThinkingToReasoningEffort(level, modelId);
-    if (effort === null) {
-      map[level] = null;
-      continue;
-    }
-    const exact = variants.find(
-      (variant) => variant.id === effort || variantEffort(variant) === effort,
-    );
-    map[level] = exact ? exact.id : null;
+  for (const level of ["minimal", "low", "medium", "high", "xhigh", "max"]) {
+    const variant = variantForLevel(model, level);
+    map[level] = variant ? variantId(variant) : null;
   }
 
   return map;
+}
+
+/**
+ * Mirror Pi's getSupportedThinkingLevels() for a registered model.
+ *
+ * Pi supports off/minimal/low/medium/high on reasoning models unless the map
+ * explicitly marks a level null. xhigh and max require an explicit mapping.
+ */
+export function availableThinkingLevels(model) {
+  if (!model?.reasoning) return ["off"];
+  return THINKING_LEVELS.filter((level) => {
+    const mapped = model.thinkingLevelMap?.[level];
+    if (mapped === null) return false;
+    if (level === "xhigh" || level === "max") return mapped !== undefined;
+    return true;
+  });
+}
+
+/**
+ * Resolve a Pi level or OpenCode effort to an exact OpenCode variant.
+ *
+ * Returns { variant, effort } for an exact match, { variant: undefined,
+ * effort: null } for an off/none request that is honored by omitting reasoning
+ * controls, or null when the model does not expose the requested level.
+ */
+export function resolveVariant(model, requested) {
+  const target = normalizeThinkingLevel(requested);
+  if (!target) return { variant: undefined, effort: null };
+
+  const variant = variantForLevel(model, target);
+  if (variant) {
+    return { variant: variantId(variant), effort: variantEffort(variant) ?? target };
+  }
+  if (target === "off" || target === "none") {
+    return { variant: undefined, effort: null };
+  }
+  return null;
+}
+
+/** Human-readable variant list for error messages. */
+export function variantLabels(model) {
+  return modelVariants(model).map((variant) => {
+    const id = variantId(variant);
+    const effort = variantEffort(variant);
+    return effort && effort !== id ? `${id} (${effort})` : String(id);
+  });
 }
 
 /**

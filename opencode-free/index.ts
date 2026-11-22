@@ -20,6 +20,7 @@ import {
   BRIDGE_PORT,
   BRIDGE_VERSION,
   THINKING_LEVELS,
+  availableThinkingLevels,
   discoverModels,
   readService,
 } from "./lib.mjs";
@@ -297,9 +298,7 @@ export default async function (pi: ExtensionAPI) {
     description: "List the live free models registered from the OpenCode catalog",
     handler: async (_args, ctx) => {
       const lines = registeredModels.map((model) => {
-        const levels = model.reasoning
-          ? THINKING_LEVELS.filter((level) => model.thinkingLevelMap?.[level] !== null).join(",")
-          : "off";
+        const levels = availableThinkingLevels(model).join(",") || "off";
         return `${model.id}  —  ${model.name}  (context ${model.contextWindow}, max ${model.maxTokens}; thinking: ${levels})`;
       });
       const body =
@@ -325,9 +324,12 @@ export default async function (pi: ExtensionAPI) {
     },
     handler: async (args, ctx) => {
       const level = String(args || "").trim().toLowerCase();
+      const available = ctx.model
+        ? availableThinkingLevels(ctx.model)
+        : THINKING_LEVELS;
       if (!level) {
         ctx.ui.notify(
-          `Current thinking level: ${pi.getThinkingLevel()}\nUsage: /set-thinking <${THINKING_LEVELS.join("|")}>`,
+          `Current thinking level: ${pi.getThinkingLevel()}\nAvailable for ${ctx.model?.id || "this model"}: ${available.join(", ")}\nUsage: /set-thinking <${THINKING_LEVELS.join("|")}>`,
           "info",
         );
         return;
@@ -339,8 +341,18 @@ export default async function (pi: ExtensionAPI) {
         );
         return;
       }
+      // Pi clamps to the model's thinkingLevelMap. Read the effective value
+      // back so this command reports exactly what --thinking / :level would use.
       pi.setThinkingLevel(level);
-      ctx.ui.notify(`Thinking level set to ${level}.`, "info");
+      const effective = pi.getThinkingLevel();
+      if (effective !== level) {
+        ctx.ui.notify(
+          `Thinking level ${level} is not available for ${ctx.model?.id || "this model"}. Using ${effective}.`,
+          "warning",
+        );
+        return;
+      }
+      ctx.ui.notify(`Thinking level set to ${effective}.`, "info");
     },
   });
 }

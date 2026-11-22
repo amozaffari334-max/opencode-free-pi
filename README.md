@@ -18,13 +18,13 @@ No separate API keys, no new accounts, no npm packages, no hard-coded model list
 ## Table of contents
 
 - [Why this exists](#why-this-exists)
-- [Features](#features)
+- [Install and run](#install-and-run)
+- [What you get](#what-you-get)
 - [Architecture](#architecture)
-- [Requirements](#requirements)
-- [Quick start](#quick-start)
 - [How a request works](#how-a-request-works)
 - [Live model discovery](#live-model-discovery)
 - [Thinking levels](#thinking-levels)
+- [Free-tier limits](#free-tier-limits)
 - [Tools](#tools)
 - [Commands](#commands)
 - [Configuration](#configuration)
@@ -56,13 +56,14 @@ the two without giving up Pi's harness model:
 
 OpenCode never executes a tool for Pi. `session.generate` is inference-only.
 
-## Features
+## What you get
 
 - **Live-only model catalog.** The Pi model list is fetched from the local
   OpenCode server at extension load and refreshed on every session start. There
   is no fallback list, no alias table, and no hard-coded model ID.
-- **Full thinking-level support.** Pi levels map to OpenCode variants and
-  `reasoning_effort`, including DeepSeek and Muse Spark family rules.
+- **Thinking levels come from OpenCode.** Pi's per-model levels are built from
+  the variants the live catalog advertises. There are no family rules and no
+  invented efforts.
 - **All Pi tools stay in Pi.** `read`, `write`, `edit`, `bash`, `grep`, `find`,
   and `ls` are executed by Pi's tool runner.
 - **Zero runtime dependencies.** Node.js built-ins plus `fetch()` only.
@@ -98,14 +99,12 @@ flowchart LR
 | OpenCode | Authenticated inference through the built-in `build` agent |
 | Free model | Produces the next JSON envelope |
 
-## Requirements
+## Install and run
 
-- Node.js 22 or newer
-- Pi Coding Agent 1.6.0 or newer
-- OpenCode 2.3.2 or newer with the background service running
-- No real API key, no new account, no npm packages
+### 1. Check the basics
 
-Check the prerequisites:
+You need Node.js 22 or newer, Pi 1.6.0 or newer, and OpenCode 2.3.2 or newer.
+OpenCode's background service must be running.
 
 ```bash
 node --version
@@ -114,16 +113,13 @@ opencode --version
 opencode service status
 ```
 
-If the service is not running:
+If the service is not running, start it:
 
 ```bash
 opencode service start
 ```
 
-The bridge reads `~/.local/state/opencode/service.json` on every request, so it
-follows OpenCode restarts and port changes automatically.
-
-## Quick start
+### 2. Install the provider
 
 ```bash
 git clone https://github.com/amozaffari334-max/my-codespace-repo.git
@@ -131,41 +127,58 @@ cd my-codespace-repo
 ./opencode-free/install.sh
 ```
 
-List the live free models:
+The installer copies the extension into `~/.pi/agent/extensions/opencode-free`
+and checks its syntax. It does not install npm packages and does not need an API
+key.
+
+### 3. Confirm the models are visible
 
 ```bash
 pi --list-models | grep opencode-free
 ```
 
-Start an interactive session with any ID from that list:
+You should see the free models your OpenCode server is serving right now. The
+list is live, so it can change when OpenCode updates its catalog.
+
+### 4. Start Pi
+
+Pick any model ID from the list:
 
 ```bash
 pi --provider opencode-free --model <model-id-from-the-list>
 ```
 
-One-shot prompt:
+Or run a single prompt:
 
 ```bash
 pi -p --provider opencode-free --model <model-id-from-the-list> \
   "Reply with exactly OK"
 ```
 
-With a thinking level:
+That is all the setup. The extension starts the local bridge automatically when
+Pi starts, and the bridge follows OpenCode restarts and port changes by reading
+`~/.local/state/opencode/service.json` on every request.
+
+### Optional: choose a thinking level
 
 ```bash
-pi -p --provider opencode-free --model <model-id-from-the-list> --thinking high \
+# CLI flag
+pi -p --provider opencode-free --model <model-id> --thinking high \
   "Explain the trade-offs of optimistic locking."
-```
 
-Or use Pi's model suffix syntax:
-
-```bash
-pi -p --provider opencode-free --model <model-id-from-the-list>:max \
+# Pi's model suffix
+pi -p --provider opencode-free --model <model-id>:max \
   "What is 2+2? Reply with just the number."
+
+# Inside an interactive Pi session
+/set-thinking high
+/set-thinking off
 ```
 
-Inside Pi, the extension adds `/set-thinking` and the `/opencode-free*`
-commands listed below.
+Pi only offers levels the selected model actually advertises. If you ask for a
+level the model does not have, Pi uses the nearest supported level.
+`/set-thinking` shows the effective level. Inside Pi, the extension also adds the
+`/opencode-free*` commands listed below.
 
 ## How a request works
 
@@ -174,8 +187,8 @@ commands listed below.
 2. The bridge reads the OpenCode service descriptor and fetches the live model
    catalog.
 3. The bridge validates the requested model, resolves the thinking level to an
-   OpenCode variant, and creates an inference-only session with the built-in
-   `build` agent.
+   exact variant from the live catalog, and creates an inference-only session
+   with the built-in `build` agent.
 4. The bridge builds a single protocol prompt containing Pi's system prompt,
    tool schemas, and conversation.
 5. OpenCode calls the free model and returns text.
@@ -232,9 +245,13 @@ text-only.
 
 ## Thinking levels
 
-Every registered model declares a `thinkingLevelMap`. Models with OpenCode
-reasoning variants report `reasoning: true`; models without variants declare
-every level as `null` and stay `off`-only.
+Thinking levels come from the live OpenCode catalog. For each model, the
+extension reads `variants[].id` and `settings.reasoningEffort` and exposes
+exactly the levels OpenCode advertises. Models without variants stay `off`-only.
+
+OpenCode selects reasoning through `Model.Ref.variant`. The bridge uses the same
+exact variant for `reasoning_effort` on `session.generate`, so both controls and
+the bridge agree.
 
 Use Pi's normal controls:
 
@@ -252,26 +269,41 @@ pi -p --provider opencode-free --model <model-id>:max \
 /set-thinking off
 ```
 
-OpenCode's live API selects reasoning through `Model.Ref.variant`; each variant
-carries `settings.reasoningEffort`. The bridge sets both the variant at session
-creation and `reasoning_effort` on `session.generate`.
+Examples from a live catalog (your catalog may differ):
 
-| Model family | `off` | `minimal` | `low` | `medium` | `high` | `xhigh` | `max` |
-|---|---|---|---|---|---|---|---|
-| DeepSeek free | omit | `low` | `low` | `high` | `high` | `max` | `max` |
-| Muse Spark free | omit | `minimal` | `low` | `medium` | `high` | `xhigh` | omit |
-| Other variant models | omit or `none` | nearest | nearest | nearest | nearest | exact only | exact only |
+| Model | OpenCode variants | Pi levels |
+|---|---|---|
+| `tidepool-alpha-free` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `deepseek-v4.1-flash-free` | `low`, `high`, `max` | `off`, `low`, `high`, `max` |
+| `hy4-flash-free` | `none`, `high` | `off`, `high` |
+| `flint-40b-free` | `low`, `medium`, `high`, `xhigh`, `max` | `off`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `iceman-free` | none | `off` |
 
-Levels the model cannot express are explicitly `null`, so Pi clamps them instead
-of sending them. `off` is always available: it omits reasoning controls unless
-the model has an explicit `none`/`off` variant. If OpenCode rejects
-`reasoning_effort` or a variant, the bridge logs a warning and retries exactly
-once without reasoning controls. That keeps models with partial variant support
-usable.
+`off` omits reasoning controls unless the model has an explicit `none`/`off`
+variant. Unsupported levels are marked `null` in Pi's `thinkingLevelMap`, so Pi
+clamps them to the nearest available level before sending a request.
 
-The model catalog is live; the family mapping is code logic, not a model list.
-If OpenCode adds a model with a new family, its variants still drive the
-per-model thinking map.
+If a direct OpenAI-compatible client asks for a level the model does not
+advertise, the bridge returns HTTP 400 with the available variants instead of
+guessing. Pi never hits this path because it clamps first. If OpenCode rejects a
+variant that the catalog advertised, the bridge logs a warning and retries once
+without reasoning controls.
+
+## Free-tier limits
+
+OpenCode meters free-tier usage by the source IP address, not by account or
+model. When that address runs out, every free model returns
+`Free usage limit reached`, and the bridge maps it to OpenAI
+`429 rate_limit_exceeded`. Switching models does not reset the limit.
+
+Wait for the reset or change the egress IP used by the local OpenCode server. If
+you already run a rotating proxy or VPN, rotate it and retry; the bridge keeps
+talking to the same local OpenCode server and does not need a restart.
+
+For automatic WARP/Psiphon rotation on Linux, see the companion project
+[opencode-unlimited](https://github.com/aminmozaffari23-cmyk/opencode-unlimited).
+It rotates the address underneath a running OpenCode server, so this provider
+follows automatically.
 
 ## Tools
 
@@ -327,8 +359,9 @@ losing the response.
 | `/opencode-free-models` | List live models with context, output limit, and thinking levels |
 | `/set-thinking <level>` | Set the session thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 
-`/set-thinking` validates the level and reports the result through Pi's UI. With
-no argument it prints the current level and usage.
+`/set-thinking` validates the level, lets Pi clamp it to the current model, and
+reports the effective level. With no argument it prints the current level, the
+levels available for the current model, and usage.
 
 ## Configuration
 
@@ -371,9 +404,11 @@ If discovery fails, `/opencode-free` shows the real error.
 
 **`Free usage limit reached`**
 
-OpenCode enforces the free-tier quota. The bridge maps it to an OpenAI
-`429 rate_limit_exceeded`. Wait for the reset or select another free model. In
-practice the quota appears to be per model.
+OpenCode meters free-tier usage by source IP, not by account or model. The
+bridge maps the wall to an OpenAI `429 rate_limit_exceeded`. Wait for the reset
+or change the egress IP. Switching free models does not reset the limit. If you
+use a rotating proxy or VPN, rotate it and retry; the bridge keeps talking to the
+same local OpenCode server and does not need a restart.
 
 **Empty response / `502 empty_response`**
 
@@ -428,8 +463,8 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 - The built-in `build` agent is required. OpenCode's free-tier gate rejects
   custom agents, including an inference-only agent.
 - Free-model availability and quotas are controlled by OpenCode and can change.
-  The live-only catalog intentionally shows exactly what the local server
-  currently serves.
+  The free-tier gate is per source IP, not per account or model. The live-only
+  catalog intentionally shows exactly what the local server currently serves.
 - Tool-call reliability depends on the selected model. The JSON envelope and one
   retry keep small free models usable, but they are not a substitute for a model
   with native tool calling.
@@ -437,13 +472,14 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 ## Verified tests
 
-Run on 2026-11-21 against OpenCode 2.3.2 and Pi 1.6.0.
+Tool-call tests were run on 2026-11-21. Thinking-level tests were repeated on
+2026-11-22 against OpenCode 2.3.2 and Pi 1.6.0.
 
 ### Live catalog and health
 
 ```bash
 $ curl -s http://127.0.0.1:8787/health
-{"ok":true,"bridge":"opencode-free","version":"2.0.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374",...}
+{"ok":true,"bridge":"opencode-free","version":"2.1.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374",...}
 
 $ pi --list-models | grep opencode-free | wc -l
 11
@@ -453,39 +489,59 @@ $ pi --list-models | grep opencode-free | wc -l
 
 ```bash
 $ pi -p --provider opencode-free --model deepseek-v4.1-flash-free --thinking high \
-    "Reply with exactly OK and nothing else"
-OK
+    "Reply with exactly HIGH-OK and nothing else."
+HIGH-OK
 
 $ pi -p --provider opencode-free --model deepseek-v4.1-flash-free:max \
-    "What is 2+2? Reply with just the number."
-4
+    "Reply with exactly MAX-OK and nothing else."
+MAX-OK
+
+$ pi -p --provider opencode-free --model deepseek-v4.1-flash-free --thinking minimal \
+    "Reply with exactly MIN-OK and nothing else."
+MIN-OK
+
+$ pi -p --provider opencode-free --model deepseek-v4.1-flash-free --thinking off \
+    "Reply with exactly OFF-OK and nothing else."
+OFF-OK
+
+$ pi -p --provider opencode-free --model hy4-flash-free:max \
+    "Reply with exactly HY-OK and nothing else."
+HY-OK
 ```
 
 Bridge log with `OPENCODE_FREE_DEBUG=1`:
 
 ```text
 [INFO] request ... thinking=high reasoning_effort=high variant=high
-[DEBUG] request ... reasoning_effort: 'high' variant: 'high'
 [INFO] request ... thinking=max reasoning_effort=max variant=max
-[DEBUG] request ... reasoning_effort: 'max' variant: 'max'
+[INFO] request ... thinking=low reasoning_effort=low variant=low
+[INFO] request ... thinking=default reasoning_effort=off variant=default
+[INFO] request ... thinking=high reasoning_effort=high variant=high
 ```
 
-### Rejected-variant fallback
-
-```bash
-$ curl -s http://127.0.0.1:8787/v1/chat/completions \
-    -H 'content-type: application/json' \
-    -d '{"model":"deepseek-v4.1-flash-free:bogus","messages":[{"role":"user","content":"Reply with exactly FALLBACK-OK and nothing else."}],"stream":false}'
-{"choices":[{"message":{"content":"FALLBACK-OK"},"finish_reason":"stop"}]}
-```
+`minimal` on DeepSeek clamped to `low`, `max` on Hy4 clamped to `high`, and
+`off` omitted reasoning controls. The same model reported these levels to Pi:
 
 ```text
-[WARN] request ... OpenCode rejected reasoning_effort "bogus"
-       (ServiceUnavailableError: Variant unavailable for opencode/deepseek-v4.1-flash-free: bogus);
-       retrying once without reasoning_effort
-[DEBUG] request ... retry reasoning_effort: '(omitted)'
-[INFO] request ... response type=final chars=11
+deepseek-v4.1-flash-free: off, low, high, max
+hy4-flash-free: off, high
 ```
+
+### Unsupported thinking level (direct API)
+
+```bash
+$ curl -s -o /tmp/unsupported.json -w '%{http_code}\n' \
+    http://127.0.0.1:8787/v1/chat/completions \
+    -H 'content-type: application/json' \
+    -d '{"model":"deepseek-v4.1-flash-free","messages":[{"role":"user","content":"hello"}],"reasoning_effort":"medium","stream":false}'
+400
+
+$ cat /tmp/unsupported.json
+{"error":{"message":"Thinking level \"medium\" is not available for \"deepseek-v4.1-flash-free\". Available variants: low, high, max.","type":"invalid_request_error","param":"reasoning_effort","code":"unsupported_thinking_level"}}
+```
+
+Pi clamps first, so this path is only for direct OpenAI-compatible clients. The
+server-rejection retry remains as a safety net but was not needed in this run.
 
 ### All built-in tools
 
@@ -524,24 +580,33 @@ response type=tool_calls tools=ls,find,grep
 Cross-model check: the same bash round-trip also returned `FINAL-TOOL` on
 `hy4-flash-free`, `big-pickle`, and `tidepool-alpha-free`.
 
-### Interactive `/set-thinking`
+### `/set-thinking`
 
-Interactive `/set-thinking high` and `/set-thinking off` were verified in Pi
-1.6.0. The bridge log for those turns:
+Verified through Pi 1.6.0's RPC mode so the effective session state is visible:
 
 ```text
-thinking=high reasoning_effort=high variant=high
-thinking=default reasoning_effort=off variant=default
+/set-thinking high
+  notify: Thinking level set to high.
+  get_state: thinkingLevel=high
+
+/set-thinking medium
+  notify: Thinking level medium is not available for deepseek-v4.1-flash-free. Using high.
+  get_state: thinkingLevel=high
+
+/set-thinking minimal
+  notify: Thinking level minimal is not available for deepseek-v4.1-flash-free. Using low.
+  get_state: thinkingLevel=low
 ```
 
-Debug logging was removed after verification:
+`get_available_thinking_levels` returned `["off","low","high","max"]` for
+DeepSeek. These are the same levels used by `--thinking` and the `:level`
+suffix, so both controls agree.
+
+The final bridge was restarted without debug logging:
 
 ```bash
 $ tr '\0' '\n' < /proc/<bridge-pid>/environ | grep OPENCODE_FREE_DEBUG || echo "not set"
 not set
-
-$ tail -14 ~/.pi/agent/opencode-free-bridge.log | grep -c '\[DEBUG\]'
-0
 ```
 
 ## Project layout

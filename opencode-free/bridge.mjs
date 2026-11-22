@@ -26,14 +26,14 @@ import {
   isFreeModel,
   isRateLimitError,
   isReasoningRejection,
-  mapThinkingToReasoningEffort,
   normalizeThinkingLevel,
   openaiError,
   opencodeFetch,
   parseModelOutput,
   readService,
+  resolveVariant,
   toOpenAIUsage,
-  variantForEffort,
+  variantLabels,
 } from "./lib.mjs";
 
 const AGENT_DIR =
@@ -403,11 +403,27 @@ async function handleChat(request, response, body) {
     `request ${requestId} resolved model=${model.modelID || model.id} provider=${model.providerID} promptChars=${prompt.length} toolNames=${[...availableToolNames].join(",") || "(none)"}`,
   );
 
-  let reasoningEffort = mapThinkingToReasoningEffort(
-    requestedThinking,
-    model.modelID || model.id,
-  );
-  let variant = variantForEffort(model, reasoningEffort);
+  const resolution = resolveVariant(model, requestedThinking);
+  if (requestedThinking && !resolution) {
+    const available = variantLabels(model);
+    log(
+      "ERROR",
+      `request ${requestId} unsupported thinking level "${requestedThinking}" for ${model.modelID || model.id}; variants=${available.join(",") || "(none)"}`,
+    );
+    return sendJson(
+      response,
+      400,
+      openaiError(
+        `Thinking level "${requestedThinking}" is not available for "${model.modelID || model.id}". Available variants: ${available.join(", ") || "(none)"}.`,
+        "unsupported_thinking_level",
+        "invalid_request_error",
+        "reasoning_effort",
+      ),
+    );
+  }
+
+  let reasoningEffort = resolution?.effort ?? null;
+  let variant = resolution?.variant;
   log(
     "INFO",
     `request ${requestId} thinking=${requestedThinking ?? "default"} reasoning_effort=${reasoningEffort ?? "off"} variant=${variant ?? "default"}`,

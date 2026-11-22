@@ -3,20 +3,21 @@ import assert from "node:assert/strict";
 
 import {
   allNullThinkingLevelMap,
+  availableThinkingLevels,
   buildPrompt,
   formatServerError,
   isFreeModel,
   isRateLimitError,
   isReasoningRejection,
-  mapThinkingToReasoningEffort,
   mapToolName,
-  modelThinkingFamily,
   modelVariants,
   normalizeThinkingLevel,
   parseModelOutput,
+  resolveVariant,
   thinkingLevelMapForModel,
   toPiModel,
-  variantForEffort,
+  variantForLevel,
+  variantLabels,
 } from "../opencode-free/lib.mjs";
 
 const ALL_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -35,42 +36,6 @@ test("normalizeThinkingLevel trims, lowercases, and rejects empty values", () =>
   assert.equal(normalizeThinkingLevel("   "), null);
   assert.equal(normalizeThinkingLevel(null), null);
   assert.equal(normalizeThinkingLevel(undefined), null);
-});
-
-test("modelThinkingFamily classifies DeepSeek, Muse, and generic models", () => {
-  assert.equal(modelThinkingFamily("deepseek-v4.1-flash-free"), "deepseek");
-  assert.equal(modelThinkingFamily("muse-spark-1.3-contributor-free"), "muse");
-  assert.equal(modelThinkingFamily("tidepool-alpha-free"), "generic");
-  assert.equal(modelThinkingFamily(undefined), "generic");
-});
-
-test("DeepSeek effort mapping covers every Pi level", () => {
-  const expected = {
-    off: null,
-    minimal: "low",
-    low: "low",
-    medium: "high",
-    high: "high",
-    xhigh: "max",
-    max: "max",
-  };
-  for (const level of ALL_LEVELS) {
-    assert.equal(mapThinkingToReasoningEffort(level, "deepseek-v4.1-flash-free"), expected[level]);
-  }
-});
-
-test("Muse effort mapping passes levels through and drops max", () => {
-  assert.equal(mapThinkingToReasoningEffort("off", "muse-spark-free"), null);
-  assert.equal(mapThinkingToReasoningEffort("minimal", "muse-spark-free"), "minimal");
-  assert.equal(mapThinkingToReasoningEffort("high", "muse-spark-free"), "high");
-  assert.equal(mapThinkingToReasoningEffort("xhigh", "muse-spark-free"), "xhigh");
-  assert.equal(mapThinkingToReasoningEffort("max", "muse-spark-free"), null);
-});
-
-test("generic effort mapping passes known and unknown levels through", () => {
-  assert.equal(mapThinkingToReasoningEffort("medium", "tidepool-alpha-free"), "medium");
-  assert.equal(mapThinkingToReasoningEffort("bogus", "tidepool-alpha-free"), "bogus");
-  assert.equal(mapThinkingToReasoningEffort(null, "tidepool-alpha-free"), null);
 });
 
 test("isFreeModel accepts free IDs and zero-cost OpenCode models only", () => {
@@ -107,25 +72,23 @@ test("modelVariants keeps only entries with an ID or reasoning effort", () => {
   assert.deepEqual(modelVariants({}), []);
 });
 
-test("variantForEffort prefers exact matches, then the nearest higher variant", () => {
-  const model = { variants: variants("low", "high") };
-  assert.equal(variantForEffort(model, "low"), "low");
-  assert.equal(variantForEffort(model, "high"), "high");
-  assert.equal(variantForEffort(model, "medium"), "high");
-  assert.equal(variantForEffort(model, "minimal"), "low");
-  assert.equal(variantForEffort(model, "bogus"), "bogus");
-  assert.equal(variantForEffort({ variants: [] }, "low"), undefined);
-});
-
-test("variantForEffort matches a variant by its reasoning effort", () => {
+test("variantForLevel matches variant IDs and reasoning efforts exactly", () => {
   const model = {
     variants: [
       { id: "thinking-off", settings: { reasoningEffort: "none" } },
       { id: "thinking-hard", settings: { reasoningEffort: "high" } },
+      { id: "fast", settings: { reasoningEffort: "low" } },
     ],
   };
-  assert.equal(variantForEffort(model, "high"), "thinking-hard");
-  assert.equal(variantForEffort(model, "off"), "thinking-off");
+  assert.equal(variantForLevel(model, "off"), model.variants[0]);
+  assert.equal(variantForLevel(model, "none"), model.variants[0]);
+  assert.equal(variantForLevel(model, "high"), model.variants[1]);
+  assert.equal(variantForLevel(model, "thinking-hard"), model.variants[1]);
+  assert.equal(variantForLevel(model, "fast"), model.variants[2]);
+  assert.equal(variantForLevel(model, "low"), model.variants[2]);
+  assert.equal(variantForLevel(model, "medium"), null);
+  assert.equal(variantForLevel(model, "bogus"), null);
+  assert.equal(variantForLevel({ variants: [] }, "low"), null);
 });
 
 test("allNullThinkingLevelMap declares every level unsupported", () => {
@@ -133,30 +96,36 @@ test("allNullThinkingLevelMap declares every level unsupported", () => {
   for (const level of ALL_LEVELS) assert.equal(map[level], null);
 });
 
-test("thinkingLevelMapForModel maps DeepSeek levels onto live variants", () => {
+test("thinkingLevelMapForModel maps only the variants OpenCode advertises", () => {
   const model = {
     modelID: "deepseek-v4.1-flash-free",
-    variants: variants("none", "low", "high", "max"),
+    variants: variants("low", "high", "max"),
   };
   assert.deepEqual(thinkingLevelMapForModel(model), {
-    off: "none",
-    minimal: "low",
+    off: undefined,
+    minimal: null,
     low: "low",
-    medium: "high",
+    medium: null,
     high: "high",
-    xhigh: "max",
+    xhigh: null,
     max: "max",
   });
 });
 
-test("thinkingLevelMapForModel clamps extended levels when variants are absent", () => {
-  const model = { modelID: "generic-free", variants: variants("low", "high") };
+test("thinkingLevelMapForModel keeps non-standard variant IDs", () => {
+  const model = {
+    modelID: "custom-free",
+    variants: [
+      { id: "none", settings: { reasoningEffort: "none" } },
+      { id: "thinking-hard", settings: { reasoningEffort: "high" } },
+    ],
+  };
   assert.deepEqual(thinkingLevelMapForModel(model), {
-    off: undefined,
-    minimal: "low",
-    low: "low",
-    medium: "high",
-    high: "high",
+    off: "none",
+    minimal: null,
+    low: null,
+    medium: null,
+    high: "thinking-hard",
     xhigh: null,
     max: null,
   });
@@ -164,6 +133,65 @@ test("thinkingLevelMapForModel clamps extended levels when variants are absent",
 
 test("thinkingLevelMapForModel returns an all-null map without variants", () => {
   assert.deepEqual(thinkingLevelMapForModel({ modelID: "plain-free" }), allNullThinkingLevelMap());
+});
+
+test("availableThinkingLevels mirrors Pi's supported-level rules", () => {
+  const model = {
+    reasoning: true,
+    thinkingLevelMap: thinkingLevelMapForModel({
+      modelID: "deepseek-v4.1-flash-free",
+      variants: variants("low", "high", "max"),
+    }),
+  };
+  assert.deepEqual(availableThinkingLevels(model), ["off", "low", "high", "max"]);
+  assert.deepEqual(availableThinkingLevels({ reasoning: false }), ["off"]);
+  assert.deepEqual(
+    availableThinkingLevels({
+      reasoning: true,
+      thinkingLevelMap: thinkingLevelMapForModel({
+        variants: variants("minimal", "low", "medium", "high", "xhigh", "max"),
+      }),
+    }),
+    ALL_LEVELS,
+  );
+});
+
+test("resolveVariant resolves only exact live variants", () => {
+  const model = {
+    modelID: "deepseek-v4.1-flash-free",
+    variants: variants("low", "high", "max"),
+  };
+  assert.deepEqual(resolveVariant(model, "high"), { variant: "high", effort: "high" });
+  assert.deepEqual(resolveVariant(model, "max"), { variant: "max", effort: "max" });
+  assert.deepEqual(resolveVariant(model, "off"), { variant: undefined, effort: null });
+  assert.equal(resolveVariant(model, "medium"), null);
+  assert.equal(resolveVariant(model, "bogus"), null);
+  assert.deepEqual(resolveVariant(model, null), { variant: undefined, effort: null });
+
+  const custom = {
+    variants: [{ id: "fast", settings: { reasoningEffort: "low" } }],
+  };
+  assert.deepEqual(resolveVariant(custom, "fast"), { variant: "fast", effort: "low" });
+  assert.deepEqual(resolveVariant(custom, "low"), { variant: "fast", effort: "low" });
+});
+
+test("resolveVariant honors an explicit none/off variant", () => {
+  const model = { variants: [{ id: "none", settings: { reasoningEffort: "none" } }] };
+  assert.deepEqual(resolveVariant(model, "off"), { variant: "none", effort: "none" });
+  assert.deepEqual(resolveVariant(model, "none"), { variant: "none", effort: "none" });
+});
+
+test("variantLabels lists variant IDs and distinct reasoning efforts", () => {
+  assert.deepEqual(
+    variantLabels({
+      variants: [
+        { id: "thinking-off", settings: { reasoningEffort: "none" } },
+        { id: "high", settings: { reasoningEffort: "high" } },
+      ],
+    }),
+    ["thinking-off (none)", "high"],
+  );
+  assert.deepEqual(variantLabels({}), []);
 });
 
 test("toPiModel produces a text-only Pi model with live limits and thinking metadata", () => {
@@ -185,9 +213,9 @@ test("toPiModel produces a text-only Pi model with live limits and thinking meta
     maxTokens: 100,
     thinkingLevelMap: {
       off: undefined,
-      minimal: "low",
+      minimal: null,
       low: "low",
-      medium: "high",
+      medium: null,
       high: "high",
       xhigh: null,
       max: null,

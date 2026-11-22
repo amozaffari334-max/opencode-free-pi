@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-11-22
+
+### Changed
+
+- Thinking levels now come directly from the live OpenCode variants. The
+  DeepSeek/Muse family heuristics and nearest-variant fallback were removed.
+- Unsupported levels are marked `null` in `thinkingLevelMap`, so Pi clamps them
+  exactly as it does for native providers.
+- `/set-thinking` reports the effective level after Pi clamps it and shows the
+  levels available for the current model.
+- Direct API requests for an unavailable thinking level now return HTTP 400 with
+  the available variants instead of guessing.
+- The README installation and setup instructions were simplified.
+
+### Fixed
+
+- `--thinking`, `:level`, and `/set-thinking` now agree on the same per-model
+  levels.
+
 ## [2.0.0] - 2026-11-21
 
 ### Changed
