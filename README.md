@@ -122,8 +122,8 @@ opencode service start
 ### 2. Install the provider
 
 ```bash
-git clone https://github.com/amozaffari334-max/my-codespace-repo.git
-cd my-codespace-repo
+git clone https://github.com/amozaffari334-max/opencode-free-pi.git
+cd opencode-free-pi
 ./opencode-free/install.sh
 ```
 
