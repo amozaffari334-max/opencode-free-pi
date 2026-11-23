@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-11-23
+
+### Fixed
+
+- Empty `502 empty_response` failures when a free model tried to call an
+  OpenCode native tool. Inference sessions now run in a dedicated OpenCode
+  project whose config keeps the native tools available for the free-tier gate
+  but sets `tool_choice: "none"` for every live free model. The model therefore
+  returns the bridge's JSON protocol as text instead of an unreadable native
+  tool call.
+- A user's global per-model `body` overlay can no longer re-enable native tool
+  calls inside the bridge project; the generated model entries take precedence.
+
+### Changed
+
+- The bridge prepares its inference project from the live free-model catalog on
+  each request and only rewrites the config when the catalog changes.
+- Bridge version `2.2.0`.
+
 ## [2.1.0] - 2026-11-22
 
 ### Changed

@@ -19,6 +19,7 @@ import {
   BRIDGE_HOST,
   BRIDGE_PORT,
   BRIDGE_VERSION,
+  bridgeProjectConfig,
   buildPrompt,
   discoverModels,
   fetchModels,
@@ -42,6 +43,9 @@ const LOG_FILE =
   process.env.OPENCODE_FREE_LOG ||
   path.join(AGENT_DIR, "opencode-free-bridge.log");
 const PID_FILE = path.join(AGENT_DIR, "opencode-free-bridge.pid");
+const PROJECT_DIR =
+  process.env.OPENCODE_FREE_PROJECT_DIR ||
+  path.join(AGENT_DIR, "opencode-free-project");
 const DEBUG = process.env.OPENCODE_FREE_DEBUG === "1";
 const GENERATE_TIMEOUT_MS = Number(process.env.OPENCODE_FREE_TIMEOUT_MS || 180000);
 const RETRY_EMPTY = process.env.OPENCODE_FREE_RETRY_EMPTY !== "0";
@@ -254,17 +258,76 @@ function writeCompletion(response, id, model, parsed, usage) {
   });
 }
 
-async function createSession(service, model, variant) {
+let projectState = null;
+let fallbackProjectDirectory = null;
+
+function prepareInferenceProject(directory, content, modelCount) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const file = path.join(directory, "opencode.json");
+  if (!projectState || projectState.file !== file || projectState.content !== content) {
+    const temporary = path.join(directory, `.opencode.json.${process.pid}.tmp`);
+    fs.writeFileSync(temporary, content, { mode: 0o600 });
+    fs.renameSync(temporary, file);
+    projectState = { file, content };
+    log(
+      "INFO",
+      `inference project ready at ${directory} (${modelCount} free model(s), tool_choice=none)`,
+    );
+  }
+  return directory;
+}
+
+function temporaryProjectDirectory() {
+  if (!fallbackProjectDirectory) {
+    fallbackProjectDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), "opencode-free-bridge-"),
+    );
+  }
+  return fallbackProjectDirectory;
+}
+
+/**
+ * Prepare a dedicated OpenCode project whose config sets `tool_choice: "none"`
+ * for every live free model. OpenCode loads project config for the session's
+ * `location`, so this does not modify the user's global OpenCode config.
+ */
+function ensureInferenceProject(freeModels) {
+  const config = bridgeProjectConfig(freeModels);
+  const content = JSON.stringify(config, null, 2) + "\n";
+  const modelCount = Object.keys(config.providers.opencode.models || {}).length;
+  let lastError;
+
+  try {
+    return prepareInferenceProject(PROJECT_DIR, content, modelCount);
+  } catch (error) {
+    lastError = error;
+  }
+
+  try {
+    return prepareInferenceProject(temporaryProjectDirectory(), content, modelCount);
+  } catch (error) {
+    lastError = error;
+  }
+
+  throw new Error(
+    `Could not prepare the OpenCode inference project (${lastError?.message || lastError})`,
+  );
+}
+
+async function createSession(service, model, variant, directory) {
   const modelRef = { id: model.modelID || model.id, providerID: model.providerID };
   if (variant) modelRef.variant = variant;
 
+  const payload = {
+    title: "Pi bridge inference",
+    agent: "build",
+    model: modelRef,
+  };
+  if (directory) payload.location = { directory };
+
   const response = await opencodeFetch(service, "/api/session", {
     method: "POST",
-    body: JSON.stringify({
-      title: "Pi bridge inference",
-      agent: "build",
-      model: modelRef,
-    }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok || !response.data?.data?.id) {
     const error = new Error(
@@ -374,13 +437,14 @@ async function handleChat(request, response, body) {
     );
   }
 
-  const model = catalog.find(
+  const freeModels = catalog.filter(isFreeModel);
+  const model = freeModels.find(
     (candidate) =>
       candidate.providerID === "opencode" &&
       (candidate.modelID === modelId || candidate.id === modelId),
   );
-  if (!model || !isFreeModel(model)) {
-    const available = catalog.filter(isFreeModel).map((candidate) => candidate.modelID || candidate.id);
+  if (!model) {
+    const available = freeModels.map((candidate) => candidate.modelID || candidate.id);
     log("ERROR", `request ${requestId} unknown or non-free model ${modelId}`);
     return sendJson(
       response,
@@ -391,6 +455,18 @@ async function handleChat(request, response, body) {
         "invalid_request_error",
         "model",
       ),
+    );
+  }
+
+  let projectDirectory;
+  try {
+    projectDirectory = ensureInferenceProject(freeModels);
+  } catch (error) {
+    log("ERROR", `request ${requestId} ${error.message}`);
+    return sendJson(
+      response,
+      503,
+      openaiError(error.message, "inference_project_unavailable", "server_error"),
     );
   }
 
@@ -443,7 +519,7 @@ async function handleChat(request, response, body) {
   let sessionId;
   try {
     try {
-      sessionId = await createSession(service, model, variant);
+      sessionId = await createSession(service, model, variant, projectDirectory);
     } catch (error) {
       if (variant && isReasoningRejection(error)) {
         log(
@@ -455,12 +531,12 @@ async function handleChat(request, response, body) {
         }
         variant = undefined;
         reasoningEffort = null;
-        sessionId = await createSession(service, model, undefined);
+        sessionId = await createSession(service, model, undefined, projectDirectory);
       } else {
         throw error;
       }
     }
-    log("INFO", `request ${requestId} opencodeSession=${sessionId}`);
+    log("INFO", `request ${requestId} opencodeSession=${sessionId} project=${projectDirectory}`);
 
     let result;
     try {
@@ -483,7 +559,7 @@ async function handleChat(request, response, body) {
         await deleteSession(service, sessionId);
         reasoningEffort = null;
         variant = undefined;
-        sessionId = await createSession(service, model, undefined);
+        sessionId = await createSession(service, model, undefined, projectDirectory);
         result = await generate(
           service,
           sessionId,
@@ -525,7 +601,7 @@ async function handleChat(request, response, body) {
         response,
         502,
         openaiError(
-          "The OpenCode backend returned an empty response. The model may have attempted a disabled native tool. Retry the request, or try another free model.",
+          "The OpenCode backend returned no text. The bridge retried once automatically. Retry the request, or try another free model.",
           "empty_response",
           "server_error",
         ),
@@ -674,6 +750,13 @@ function shutdown(signal) {
     fs.unlinkSync(PID_FILE);
   } catch {
     // Ignore.
+  }
+  if (fallbackProjectDirectory) {
+    try {
+      fs.rmSync(fallbackProjectDirectory, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup of the temporary project.
+    }
   }
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();

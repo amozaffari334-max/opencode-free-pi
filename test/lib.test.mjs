@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   allNullThinkingLevelMap,
   availableThinkingLevels,
+  bridgeProjectConfig,
   buildPrompt,
   formatServerError,
   isFreeModel,
@@ -62,6 +63,33 @@ test("isFreeModel accepts free IDs and zero-cost OpenCode models only", () => {
   assert.equal(isFreeModel({ providerID: "other", modelID: "free-model" }), false);
   assert.equal(isFreeModel({ providerID: "opencode", modelID: "no-cost-data" }), false);
   assert.equal(isFreeModel(null), false);
+});
+
+test("bridgeProjectConfig disables native tool choice for every live free model", () => {
+  const config = bridgeProjectConfig([
+    { providerID: "opencode", modelID: "zeta-free" },
+    { providerID: "opencode", id: "alpha-free" },
+    { providerID: "opencode", modelID: "zeta-free" },
+    { providerID: "opencode", modelID: "" },
+    null,
+  ]);
+
+  assert.deepEqual(config, {
+    $schema: "https://opencode.ai/config.json",
+    providers: {
+      opencode: {
+        body: { tool_choice: "none" },
+        models: {
+          "alpha-free": { body: { tool_choice: "none" } },
+          "zeta-free": { body: { tool_choice: "none" } },
+        },
+      },
+    },
+  });
+  assert.deepEqual(bridgeProjectConfig([]), {
+    $schema: "https://opencode.ai/config.json",
+    providers: { opencode: { body: { tool_choice: "none" } } },
+  });
 });
 
 test("modelVariants keeps only entries with an ID or reasoning effort", () => {

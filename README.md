@@ -188,10 +188,14 @@ level the model does not have, Pi uses the nearest supported level.
    catalog.
 3. The bridge validates the requested model, resolves the thinking level to an
    exact variant from the live catalog, and creates an inference-only session
-   with the built-in `build` agent.
+   with the built-in `build` agent in a dedicated OpenCode project. That
+   project's config keeps native tools declared but sets `tool_choice: "none"`
+   for every live free model.
 4. The bridge builds a single protocol prompt containing Pi's system prompt,
    tool schemas, and conversation.
-5. OpenCode calls the free model and returns text.
+5. OpenCode calls the free model and returns text. Native tool calls are
+   disabled, so the model answers with the bridge JSON protocol instead of a
+   tool call that `session.generate` would discard.
 6. The bridge parses the JSON envelope:
    - `{"type":"final","text":"..."}` becomes an assistant message.
    - `{"type":"tool_call",...}` or `{"type":"tool_calls",...}` becomes OpenAI
@@ -222,6 +226,11 @@ provider registers zero models; the session-start notification and
 last successful list and reports the error. This prevents stale model IDs from
 silently appearing after the catalog changes. Start OpenCode and run
 `/opencode-free refresh` to recover.
+
+The bridge separately writes the current free-model IDs into its dedicated
+inference project's `opencode.json` so each model gets `tool_choice: "none"`.
+That file is regenerated from the live catalog and is never used as a source for
+Pi's model picker.
 
 Example output (your catalog may differ):
 
@@ -372,6 +381,7 @@ levels available for the current model, and usage.
 | `OPENCODE_FREE_RETRY_EMPTY` | `1` | Retry an empty model response once (`0` disables) |
 | `OPENCODE_FREE_DEBUG` | unset | Log reasoning/variant resolution and response previews; errors always go to stderr |
 | `OPENCODE_FREE_LOG` | `~/.pi/agent/opencode-free-bridge.log` | Log file |
+| `OPENCODE_FREE_PROJECT_DIR` | `~/.pi/agent/opencode-free-project` | Dedicated OpenCode project that holds the `tool_choice: "none"` config |
 | `OPENCODE_SERVICE_FILE` | `~/.local/state/opencode/service.json` | Service descriptor |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi agent directory |
 
@@ -412,9 +422,12 @@ same local OpenCode server and does not need a restart.
 
 **Empty response / `502 empty_response`**
 
-The model tried a native tool instead of the JSON protocol. The bridge retries
-once automatically. If it keeps happening, try another live free model and check
-the bridge log.
+The bridge prevents this by keeping native tools declared for the free-tier
+gate while forcing `tool_choice: "none"` in its dedicated OpenCode project. If
+OpenCode still returns no text, the bridge retries once automatically. If it
+keeps happening, check that the bridge log shows an `inference project ready`
+line or a `project=` line on the session, try another live free model, and
+confirm the project directory is writable (see `OPENCODE_FREE_PROJECT_DIR`).
 
 **Service descriptor not found**
 
@@ -479,7 +492,7 @@ Tool-call tests were run on 2026-11-21. Thinking-level tests were repeated on
 
 ```bash
 $ curl -s http://127.0.0.1:8787/health
-{"ok":true,"bridge":"opencode-free","version":"2.1.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374",...}
+{"ok":true,"bridge":"opencode-free","version":"2.2.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374",...}
 
 $ pi --list-models | grep opencode-free | wc -l
 11

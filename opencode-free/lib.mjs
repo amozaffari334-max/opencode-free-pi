@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const BRIDGE_VERSION = "2.1.0";
+export const BRIDGE_VERSION = "2.2.0";
 /** The bridge is loopback-only by design. */
 export const BRIDGE_HOST = "127.0.0.1";
 export const BRIDGE_PORT = Number(process.env.OPENCODE_FREE_PORT || 8787);
@@ -427,6 +427,39 @@ Example final answer:
 
 Now produce the next JSON object.
 </pi_response_protocol>`;
+}
+
+/**
+ * Build the OpenCode project config used for inference sessions.
+ *
+ * The free-tier gate expects a session with native tools available, but
+ * `session.generate` returns only text and silently drops native tool calls.
+ * Keeping the tools and setting `tool_choice: "none"` satisfies the gate while
+ * forcing the model to answer with the bridge JSON protocol.
+ *
+ * The model entries are generated from the live catalog, not hard-coded. They
+ * also win over a user's global per-model `body` overlay, which is merged after
+ * the provider-level settings.
+ */
+export function bridgeProjectConfig(models) {
+  const ids = new Set();
+  for (const model of Array.isArray(models) ? models : []) {
+    const id = String(model?.modelID || model?.id || "").trim();
+    if (id) ids.add(id);
+  }
+
+  const provider = { body: { tool_choice: "none" } };
+  if (ids.size > 0) {
+    provider.models = {};
+    for (const id of [...ids].sort()) {
+      provider.models[id] = { body: { tool_choice: "none" } };
+    }
+  }
+
+  return {
+    $schema: "https://opencode.ai/config.json",
+    providers: { opencode: provider },
+  };
 }
 
 const TOOL_ALIASES = {
