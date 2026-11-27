@@ -12,6 +12,7 @@ import {
   bridgeProjectConfig,
   buildPrompt,
   contextOverflowMessage,
+  createSessionId,
   discoverModels,
   estimateMessagesTokens,
   estimateTextTokens,
@@ -50,6 +51,44 @@ function variants(...efforts) {
     settings: { reasoningEffort: effort },
   }));
 }
+
+// OpenCode stores the creation time in the low 48 bits of `timestamp * 4096`,
+// so the six-byte prefix preserves only the low 36 bits of the timestamp.
+const SESSION_ID_TIME_MODULUS = 2 ** 36;
+
+function sessionIdTimestamp(id) {
+  const encoded = BigInt(`0x${id.slice(4, 16)}`);
+  const current = 0xffffffffffffn - encoded;
+  return Number(current >> 12n) % SESSION_ID_TIME_MODULUS;
+}
+
+function clockDistance(left, right) {
+  const difference =
+    Math.abs(left - right) % SESSION_ID_TIME_MODULUS;
+  return Math.min(difference, SESSION_ID_TIME_MODULUS - difference);
+}
+
+test("createSessionId matches OpenCode's canonical timestamp format", () => {
+  const now = 1_700_000_000_000;
+  // The counter occupies 12 bits; the bridge never creates thousands of
+  // sessions in one millisecond, and OpenCode's own generator would carry too.
+  const ids = Array.from({ length: 1_000 }, () => createSessionId(now));
+  for (const id of ids) {
+    assert.match(id, /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+    assert.equal(
+      sessionIdTimestamp(id),
+      now % SESSION_ID_TIME_MODULUS,
+    );
+  }
+  assert.equal(new Set(ids).size, ids.length, "IDs are unique");
+
+  const generatedAt = Date.now() % SESSION_ID_TIME_MODULUS;
+  const timestamp = sessionIdTimestamp(createSessionId());
+  assert.ok(
+    clockDistance(timestamp, generatedAt) < 2_000,
+    `default timestamp ${timestamp} is close to ${generatedAt}`,
+  );
+});
 
 test("normalizeThinkingLevel trims, lowercases, and rejects empty values", () => {
   assert.equal(normalizeThinkingLevel(" HIGH "), "high");

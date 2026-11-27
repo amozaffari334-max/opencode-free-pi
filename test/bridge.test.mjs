@@ -329,6 +329,7 @@ test("a failed rotation retry deletes the replacement session", { timeout: 30_00
 
   const created = [];
   const deleted = [];
+  const requestedIds = [];
   const mock = http.createServer((request, response) => {
     request.resume();
     const url = new URL(request.url, "http://localhost");
@@ -350,9 +351,17 @@ test("a failed rotation retry deletes the replacement session", { timeout: 30_00
       });
     }
     if (url.pathname === "/api/session" && request.method === "POST") {
-      const id = `ses_retry-${created.length + 1}`;
-      created.push(id);
-      return json(response, 200, { data: { id } });
+      let body = "";
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        requestedIds.push(JSON.parse(body).id);
+        const id = `ses_retry-${created.length + 1}`;
+        created.push(id);
+        json(response, 200, { data: { id } });
+      });
+      return;
     }
     const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
     if (sessionMatch && request.method === "DELETE") {
@@ -422,6 +431,10 @@ test("a failed rotation retry deletes the replacement session", { timeout: 30_00
     assert.equal(response.status, 502, JSON.stringify(body));
     assert.equal(body.error.code, "opencode_error");
     assert.deepEqual(created, ["ses_retry-1", "ses_retry-2"]);
+    assert.equal(requestedIds.length, 2);
+    for (const id of requestedIds) {
+      assert.match(id, /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+    }
     assert.ok(deleted.includes("ses_retry-1"), "the 429 session is deleted before retry");
     assert.ok(deleted.includes("ses_retry-2"), "the failed retry session is deleted");
     assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");

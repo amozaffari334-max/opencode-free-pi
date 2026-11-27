@@ -7,9 +7,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.8.0";
+export const BRIDGE_VERSION = "2.8.1";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -18,6 +18,44 @@ export const BRIDGE_PORT = Number(process.env.OPENCODE_FREE_PORT || 8787);
 export const SERVICE_FILE =
   process.env.OPENCODE_SERVICE_FILE ||
   path.join(os.homedir(), ".local", "state", "opencode", "service.json");
+
+const SESSION_ID_ALPHABET =
+  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+let lastSessionIdTimestamp = 0;
+let sessionIdCounter = 0;
+
+/**
+ * Create a session ID in the format OpenCode itself generates.
+ *
+ * The free-tier gateway reads the creation time encoded in the first six
+ * bytes and rejects IDs outside its acceptance window. A random UUID-based
+ * `ses_...` ID is accepted by the local server but rejected upstream with a
+ * misleading 429 "Free usage limit reached".
+ *
+ * Mirrors `packages/schema/src/identifier.ts` from OpenCode: six bytes of the
+ * descending timestamp (`~timestamp * 4096 + counter`) followed by 14 random
+ * base62 characters.
+ */
+export function createSessionId(now = Date.now()) {
+  if (now !== lastSessionIdTimestamp) {
+    lastSessionIdTimestamp = now;
+    sessionIdCounter = 0;
+  }
+  sessionIdCounter += 1;
+
+  const current = BigInt(now) * 0x1000n + BigInt(sessionIdCounter);
+  const value = ~current;
+  const time = Array.from({ length: 6 }, (_, index) =>
+    Number((value >> BigInt(40 - index * 8)) & 0xffn)
+      .toString(16)
+      .padStart(2, "0"),
+  ).join("");
+  const suffix = Array.from(
+    randomBytes(14),
+    (byte) => SESSION_ID_ALPHABET[byte % SESSION_ID_ALPHABET.length],
+  ).join("");
+  return `ses_${time}${suffix}`;
+}
 
 /** Default path for the optional bearer-token used by remote clients. */
 export function apiKeyFile(agentDir) {

@@ -26,6 +26,7 @@ import {
   buildPrompt,
   contentToText,
   contextOverflowMessage,
+  createSessionId,
   discoverFreeModels,
   discoverModels,
   estimateTextTokens,
@@ -563,7 +564,10 @@ async function createSession(service, model, variant, directory) {
   // Generate the ID ourselves so the ledger can be written before the session
   // exists. If the process dies between these two steps, the next startup sees
   // an ID whose GET returns 404 and simply drops it from the ledger.
-  const sessionId = "ses_" + randomUUID().replace(/-/g, "");
+  //
+  // The ID must use OpenCode's native timestamp format. The free-tier gateway
+  // rejects other IDs with a misleading 429 "Free usage limit reached".
+  const sessionId = createSessionId();
   const payload = {
     id: sessionId,
     title: "Pi bridge inference",

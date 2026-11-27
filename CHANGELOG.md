@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.1] - 2026-11-27
+
+### Fixed
+
+- Every bridge request through OpenCode's free tier failed with `429 Free usage
+  limit reached` while manual OpenCode sessions worked. The bridge generated
+  random UUID session IDs, but the free-tier gateway reads the creation time
+  from OpenCode's canonical `ses_` ID format and rejects IDs outside its
+  acceptance window. Bridge-created sessions now use the same timestamped ID
+  format as OpenCode itself, preserving the pre-creation ledger write.
+
+### Changed
+
+- Bridge version `2.8.1`.
+
 ## [2.8.0] - 2026-11-27
 
 ### Added
