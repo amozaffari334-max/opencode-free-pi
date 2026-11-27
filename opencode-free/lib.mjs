@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.8.1";
+export const BRIDGE_VERSION = "2.9.0";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -937,6 +937,10 @@ export function bridgeProjectConfig(models) {
 
   return {
     $schema: "https://opencode.ai/config.json",
+    // Inference requests are stateless: one prompt per session, then the
+    // session is deleted. OpenCode's automatic compaction would add a second
+    // model call and rewrite history, so the bridge always compacts first.
+    compaction: { auto: false, background: false },
     providers: { opencode: provider },
   };
 }

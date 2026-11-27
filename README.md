@@ -47,15 +47,15 @@ the two without giving up Pi's harness model:
 
 - Pi sends its full transcript and tool schemas on every turn.
 - The bridge turns that into one prompt, creates a throwaway OpenCode session,
-  calls `session.generate`, and deletes the session.
+  calls `session.prompt`, reads the session events, and deletes the session.
 - The model answers with a single JSON envelope (`final`, `tool_call`, or
-  `tool_calls`).
+  `tool_calls`), preceded by optional reasoning.
 - The bridge converts that envelope into an OpenAI `message` or `tool_calls`
-  response.
+  response and forwards reasoning as `reasoning_content`.
 - **Pi executes the tool** and sends the result back as a `tool` message.
 - The bridge includes that result in the next prompt.
 
-OpenCode never executes a tool for Pi. `session.generate` is inference-only.
+OpenCode never executes a tool for Pi. Bridge inference is text-only.
 
 ## What you get
 
@@ -76,6 +76,10 @@ OpenCode never executes a tool for Pi. `session.generate` is inference-only.
   reverse proxy.
 - **OpenAI-compatible.** Streaming and non-streaming Chat Completions, tool
   calls, usage accounting, and proper `429` mapping.
+- **Reasoning passthrough.** Thinking content from free models is returned as
+  OpenAI `reasoning_content` in non-streaming messages and streaming deltas,
+  ahead of the parsed answer. Models that do not emit reasoning behave exactly
+  as before.
 - **Stateless inference.** One fresh OpenCode session per Pi request, deleted
   afterward.
 - **Live recovery.** `/opencode-free refresh` re-fetches the catalog and
@@ -100,7 +104,7 @@ flowchart LR
 | Layer | Responsibility |
 |---|---|
 | Pi | Conversation state, system prompt, tool schemas, tool execution, UI |
-| Bridge | OpenAI-compatible HTTP/SSE translation, live model lookup, JSON envelope parsing |
+| Bridge | OpenAI-compatible HTTP/SSE translation, live model lookup, reasoning passthrough, JSON envelope parsing |
 | OpenCode | Authenticated inference through the built-in `build` agent |
 | Free model | Produces the next JSON envelope |
 
@@ -202,16 +206,20 @@ level the model does not have, Pi uses the nearest supported level.
    for every live free model.
 4. The bridge builds a single protocol prompt containing Pi's system prompt,
    tool schemas, and conversation.
-5. OpenCode calls the free model and returns text. Native tool calls are
+5. OpenCode calls the free model and streams its events. Native tool calls are
    disabled, so the model answers with the bridge JSON protocol instead of a
-   tool call that `session.generate` would discard.
-6. The bridge parses the JSON envelope:
+   native tool call.
+6. The bridge reads the session-scoped events from OpenCode's global
+   `/api/event` feed and matches every frame to its own session ID. Reasoning
+   deltas are forwarded immediately as `reasoning_content`; answer text is
+   buffered until the JSON envelope is complete.
+7. The bridge parses the JSON envelope:
    - `{"type":"final","text":"..."}` becomes an assistant message.
    - `{"type":"tool_call",...}` or `{"type":"tool_calls",...}` becomes OpenAI
      tool calls.
-7. Pi executes the tool and sends a `tool` message back.
-8. The bridge creates the next inference request with the tool result.
-9. The session is deleted when the request finishes, including error, timeout,
+8. Pi executes the tool and sends a `tool` message back.
+9. The bridge creates the next inference request with the tool result.
+10. The session is deleted when the request finishes, including error, timeout,
    and 429-rotation paths. The bridge generates each session ID, records it in a
    private ledger before creating the session, and tags the session with
    ownership metadata. A crash can skip request cleanup, so bridge startup
@@ -315,9 +323,10 @@ Thinking levels come from the live OpenCode catalog. For each model, the
 extension reads `variants[].id` and `settings.reasoningEffort` and exposes
 exactly the levels OpenCode advertises. Models without variants stay `off`-only.
 
-OpenCode selects reasoning through `Model.Ref.variant`. The bridge uses the same
-exact variant for `reasoning_effort` on `session.generate`, so both controls and
-the bridge agree.
+OpenCode selects reasoning through `Model.Ref.variant`. The bridge creates each
+inference session with that exact variant, so the thinking picker and the
+session agree. Reasoning text produced by the variant is returned to the client
+as `reasoning_content`; the answer remains the parsed JSON envelope.
 
 Every live variant is also exposed as a fixed-thinking alias:
 `<model-id>-<effort>`. For example, a model with `low`, `high`, and `max`
@@ -518,6 +527,7 @@ levels available for the current model, and usage.
 | `OPENCODE_FREE_SRVUS_REMOTE_PORT` | `1` | Remote tunnel index passed to `ssh srv.us -R` |
 | `OPENCODE_FREE_TIMEOUT_MS` | `180000` | Generation timeout |
 | `OPENCODE_FREE_RETRY_EMPTY` | `1` | Retry an empty model response once (`0` disables) |
+| `OPENCODE_FREE_PROMPT_EVENTS` | `1` | Read `session.prompt` events for reasoning and live streaming (`0` forces legacy `session.generate`, which has no reasoning) |
 | `OPENCODE_FREE_DEBUG` | unset | Log reasoning/variant resolution and response previews; errors always go to stderr |
 | `OPENCODE_FREE_LOG` | `~/.pi/agent/opencode-free-bridge.log` | Log file |
 | `OPENCODE_FREE_PROJECT_DIR` | `~/.pi/agent/opencode-free-project` | Dedicated OpenCode project that holds the `tool_choice: "none"` config |
@@ -836,7 +846,13 @@ client libraries and gateways commonly rely on:
   `max_input_tokens`, `max_tokens`, `max_output_tokens`,
   `max_completion_tokens`, and `top_provider`.
 - Streaming SSE with a final `data: [DONE]`, plus usage in the last chunk when
-  `stream_options.include_usage` is `true`.
+  `stream_options.include_usage` is `true`. Reasoning arrives first as
+  `delta.reasoning_content`; answer text and tool calls follow after the JSON
+  envelope is complete.
+- `reasoning_content` on assistant messages and streaming deltas when the
+  selected free model emits reasoning. This is the same field OpenAI-compatible
+  clients use for chain-of-thought displays. Models without reasoning simply
+  omit it.
 - Tool definitions, including `tool_choice: "none"` to suppress them. Tool calls
   are returned in the standard `tool_calls` shape.
 - `response_format` with `text`, `json_object`, and `json_schema` modes. The
@@ -1095,9 +1111,9 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 ## Limitations
 
-- The bridge buffers the complete OpenCode response before emitting OpenAI SSE
-  chunks. Pi sees a normal stream, but time-to-first-token equals full generation
-  time.
+- Reasoning streams live through SSE. Answer text is still buffered until the
+  complete JSON envelope can be parsed, so time-to-first-answer-token equals
+  full generation time; time-to-first-reasoning-token is normal model latency.
 - OpenCode sessions are stateless here: one fresh session per Pi request, deleted
   afterward. Pi owns all conversation state.
 - The built-in `build` agent is required. OpenCode's free-tier gate rejects
@@ -1119,10 +1135,10 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 Tool-call tests were run on 2026-11-21. Thinking-level, XML/DSML recovery,
 zero-touch discovery, fixed-thinking aliases, startup gating, 95% compaction,
-and overflow mapping were repeated on 2026-11-27 against bridge 2.8.0 and Pi
-1.6.1. The same run verified the live `llama.cpp` thinking-level override and
-the ledger-based session sweep. OpenAI SDK and persistence tests were run on
-2026-11-27 against bridge 2.4.0.
+overflow mapping, and reasoning passthrough with live SSE were repeated on
+2026-11-27 against bridge 2.9.0 and Pi 1.6.1. The same run verified the live
+`llama.cpp` thinking-level override and the ledger-based session sweep. OpenAI
+SDK and persistence tests were run on 2026-11-27 against bridge 2.4.0.
 
 ### Live catalog and health
 
@@ -1130,7 +1146,7 @@ the ledger-based session sweep. OpenAI SDK and persistence tests were run on
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.8.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.9.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -1146,9 +1162,12 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passes 62/62, including mock-OpenCode integration tests that prove a
+`npm test` passes 66/66, including mock-OpenCode integration tests that prove a
 free-tier `429` triggers one `ouc hop`, a fresh session, and a successful retry,
-then returns `429` with `Retry-After` during the rotation cooldown. Another
+then returns `429` with `Retry-After` during the rotation cooldown. New 2.9.0
+tests prove reasoning is exposed as `reasoning_content`, streaming reasoning
+arrives before content, frames from a foreign session are never forwarded, and
+a free-tier failure delivered as a prompt event rotates and retries. Another
 integration test proves `reasoning_effort: "medium"` is clamped to the live
 `high` variant instead of returning `400`. The newer tests cover ledger-based
 session ownership, the startup request gate, generated thinking-level aliases,

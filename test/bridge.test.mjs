@@ -1258,3 +1258,483 @@ test("OpenCode context overflow becomes HTTP 400 context_length_exceeded", { tim
     fs.rmSync(temporary, { recursive: true, force: true });
   }
 });
+
+test("session.prompt events expose reasoning and ignore foreign sessions", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-reasoning-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+  fs.mkdirSync(agentDir, { recursive: true });
+
+  const catalog = [
+    {
+      providerID: "opencode",
+      modelID: "mock-free",
+      name: "Mock Free",
+      cost: [],
+      limit: { context: 4096, output: 1024 },
+      variants: [],
+    },
+  ];
+  const created = [];
+  const deleted = [];
+  const prompts = [];
+  const eventClients = new Set();
+  const foreignSessionId = "ses_foreign-session";
+
+  const broadcast = (event) => {
+    const frame = `data: ${JSON.stringify(event)}\n\n`;
+    for (const client of eventClients) {
+      if (!client.destroyed && !client.writableEnded) client.write(frame);
+    }
+  };
+
+  const emitSuccess = (sessionId, text) => {
+    broadcast({
+      type: "session.reasoning.delta",
+      data: { sessionID: sessionId, delta: "think " },
+    });
+    broadcast({
+      type: "session.reasoning.delta",
+      data: { sessionID: sessionId, delta: "hard" },
+    });
+    broadcast({
+      type: "session.reasoning.ended",
+      data: { sessionID: sessionId, text: "think hard" },
+    });
+    broadcast({
+      type: "session.text.delta",
+      data: { sessionID: sessionId, delta: text },
+    });
+    broadcast({
+      type: "session.text.ended",
+      data: { sessionID: sessionId, text },
+    });
+    broadcast({
+      type: "session.step.ended",
+      data: {
+        sessionID: sessionId,
+        tokens: {
+          input: 11,
+          output: 3,
+          reasoning: 5,
+          cache: { read: 2, write: 0 },
+        },
+        cost: 0,
+      },
+    });
+    broadcast({
+      type: "session.execution.succeeded",
+      data: { sessionID: sessionId },
+    });
+  };
+
+  const mock = http.createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    request.on("end", () => {
+      const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/api/info") {
+        return json(response, 200, { data: { ok: true } });
+      }
+      if (url.pathname === "/api/model") {
+        return json(response, 200, { data: catalog });
+      }
+      if (url.pathname === "/api/event") {
+        response.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        });
+        response.write(
+          `data: ${JSON.stringify({ type: "server.connected", data: {} })}\n\n`,
+        );
+        eventClients.add(response);
+        response.on("close", () => eventClients.delete(response));
+        response.on("error", () => eventClients.delete(response));
+        return;
+      }
+      if (url.pathname === "/api/session" && request.method === "POST") {
+        const payload = JSON.parse(raw || "{}");
+        created.push(payload);
+        return json(response, 200, { data: { id: payload.id } });
+      }
+      const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+      if (sessionMatch && request.method === "DELETE") {
+        deleted.push(sessionMatch[1]);
+        return json(response, 200, { data: {} });
+      }
+      const promptMatch = /^\/api\/session\/([^/]+)\/prompt$/.exec(url.pathname);
+      if (promptMatch && request.method === "POST") {
+        const id = promptMatch[1];
+        const payload = JSON.parse(raw || "{}");
+        prompts.push({ id, text: payload.text });
+        json(response, 200, { data: { id: "msg_test", sessionID: id } });
+        // A global feed also carries other sessions. This frame must never
+        // appear in the client response.
+        broadcast({
+          type: "session.reasoning.delta",
+          data: { sessionID: foreignSessionId, delta: "FOREIGN_SECRET" },
+        });
+        const finalText = JSON.stringify({ type: "final", text: "EVENT_OK" });
+        setTimeout(() => emitSuccess(id, finalText), 10);
+        return;
+      }
+      return json(response, 404, {
+        message: `no route ${request.method} ${url.pathname}`,
+      });
+    });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_ROTATE_ON_429: "0",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await waitForBridge(bridgePort, key);
+
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "hello" }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200, JSON.stringify(body));
+    assert.equal(body.choices[0].message.content, "EVENT_OK");
+    assert.equal(body.choices[0].message.reasoning_content, "think hard");
+    assert.equal(body.usage.prompt_tokens, 13);
+    assert.equal(body.usage.completion_tokens, 8);
+    assert.equal(body.usage.total_tokens, 21);
+    assert.equal(created[0].permissions, undefined);
+    assert.equal(created[0].title, "Pi bridge inference");
+    assert.match(prompts[0].text, /hello/);
+
+    const stream = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "stream hello" }],
+        stream: true,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(stream.status, 200);
+    assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+    const raw = await stream.text();
+    assert.doesNotMatch(raw, /FOREIGN_SECRET/);
+    assert.match(raw, /data: \[DONE\]/);
+
+    const frames = raw
+      .split("\n\n")
+      .filter((part) => part.startsWith("data: "))
+      .map((part) => part.slice(6))
+      .filter((part) => part !== "[DONE]")
+      .map((part) => JSON.parse(part));
+    const reasoningChunks = frames
+      .map((frame) => frame.choices?.[0]?.delta?.reasoning_content)
+      .filter(Boolean);
+    const contentChunks = frames
+      .map((frame) => frame.choices?.[0]?.delta?.content)
+      .filter(Boolean);
+    assert.equal(reasoningChunks.join(""), "think hard");
+    assert.equal(contentChunks.join(""), "EVENT_OK");
+    const firstReasoning = frames.findIndex(
+      (frame) => frame.choices?.[0]?.delta?.reasoning_content,
+    );
+    const firstContent = frames.findIndex(
+      (frame) => frame.choices?.[0]?.delta?.content,
+    );
+    assert.ok(firstReasoning >= 0 && firstContent > firstReasoning);
+    assert.ok(
+      frames.some(
+        (frame) => frame.choices?.[0]?.finish_reason === "stop",
+      ),
+    );
+
+    for (let attempt = 0; attempt < 50 && deleted.length < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(created.length, 2);
+    assert.equal(prompts.length, 2);
+    assert.equal(deleted.length, 2);
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    for (const client of eventClients) client.destroy();
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test("a free-tier failure delivered as a session event rotates and retries", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-event-429-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const rotationLog = path.join(temporary, "rotation.log");
+  const fakeOuc = path.join(temporary, "ouc");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+  fs.mkdirSync(agentDir, { recursive: true });
+  fs.writeFileSync(
+    fakeOuc,
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(rotationLog)}\nexit 0\n`,
+    { mode: 0o755 },
+  );
+
+  const catalog = [
+    {
+      providerID: "opencode",
+      modelID: "mock-free",
+      name: "Mock Free",
+      cost: [],
+      limit: { context: 4096, output: 1024 },
+      variants: [],
+    },
+  ];
+  const created = [];
+  const deleted = [];
+  const prompts = [];
+  const eventClients = new Set();
+
+  const broadcast = (event) => {
+    const frame = `data: ${JSON.stringify(event)}\n\n`;
+    for (const client of eventClients) {
+      if (!client.destroyed && !client.writableEnded) client.write(frame);
+    }
+  };
+
+  const emitFailure = (sessionId) => {
+    const error = {
+      type: "provider.free-limit",
+      message: "Free usage limit reached",
+      status: 429,
+    };
+    broadcast({
+      type: "session.step.failed",
+      data: { sessionID: sessionId, error },
+    });
+    broadcast({
+      type: "session.execution.failed",
+      data: { sessionID: sessionId, error },
+    });
+  };
+
+  const emitSuccess = (sessionId) => {
+    const text = JSON.stringify({ type: "final", text: "ROTATED_EVENT_OK" });
+    broadcast({
+      type: "session.text.delta",
+      data: { sessionID: sessionId, delta: text },
+    });
+    broadcast({
+      type: "session.text.ended",
+      data: { sessionID: sessionId, text },
+    });
+    broadcast({
+      type: "session.step.ended",
+      data: {
+        sessionID: sessionId,
+        tokens: { input: 10, output: 3 },
+        cost: 0,
+      },
+    });
+    broadcast({
+      type: "session.execution.succeeded",
+      data: { sessionID: sessionId },
+    });
+  };
+
+  const mock = http.createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    request.on("end", () => {
+      const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/api/info") {
+        return json(response, 200, { data: { ok: true } });
+      }
+      if (url.pathname === "/api/model") {
+        return json(response, 200, { data: catalog });
+      }
+      if (url.pathname === "/api/event") {
+        response.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        });
+        response.write(
+          `data: ${JSON.stringify({ type: "server.connected", data: {} })}\n\n`,
+        );
+        eventClients.add(response);
+        response.on("close", () => eventClients.delete(response));
+        response.on("error", () => eventClients.delete(response));
+        return;
+      }
+      if (url.pathname === "/api/session" && request.method === "POST") {
+        const payload = JSON.parse(raw || "{}");
+        created.push(payload);
+        return json(response, 200, { data: { id: payload.id } });
+      }
+      const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+      if (sessionMatch && request.method === "DELETE") {
+        deleted.push(sessionMatch[1]);
+        return json(response, 200, { data: {} });
+      }
+      const promptMatch = /^\/api\/session\/([^/]+)\/prompt$/.exec(url.pathname);
+      if (promptMatch && request.method === "POST") {
+        const id = promptMatch[1];
+        prompts.push(id);
+        json(response, 200, { data: { id: "msg_test", sessionID: id } });
+        const first = created.length === 1;
+        setTimeout(() => (first ? emitFailure(id) : emitSuccess(id)), 10);
+        return;
+      }
+      return json(response, 404, {
+        message: `no route ${request.method} ${url.pathname}`,
+      });
+    });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_OUC_BIN: fakeOuc,
+      OPENCODE_FREE_ROTATE_ON_429: "1",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await waitForBridge(bridgePort, key);
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "Say ROTATED_EVENT_OK" }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200, JSON.stringify(body));
+    assert.equal(body.choices[0].message.content, "ROTATED_EVENT_OK");
+    assert.deepEqual(created.map((entry) => entry.id), prompts);
+    assert.equal(created.length, 2);
+    assert.equal(
+      fs.readFileSync(rotationLog, "utf8").trim(),
+      "hop --wait 45",
+    );
+
+    for (let attempt = 0; attempt < 50 && deleted.length < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(deleted.length, 2);
+    const ledger = JSON.parse(
+      fs.readFileSync(path.join(agentDir, "opencode-free-sessions.json"), "utf8"),
+    );
+    assert.deepEqual(ledger.sessions, []);
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    for (const client of eventClients) client.destroy();
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});

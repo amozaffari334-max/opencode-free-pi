@@ -217,6 +217,7 @@ test("bridgeProjectConfig disables native tool choice for every live free model"
 
   assert.deepEqual(config, {
     $schema: "https://opencode.ai/config.json",
+    compaction: { auto: false, background: false },
     providers: {
       opencode: {
         body: { tool_choice: "none" },
@@ -229,6 +230,7 @@ test("bridgeProjectConfig disables native tool choice for every live free model"
   });
   assert.deepEqual(bridgeProjectConfig([]), {
     $schema: "https://opencode.ai/config.json",
+    compaction: { auto: false, background: false },
     providers: { opencode: { body: { tool_choice: "none" } } },
   });
 });

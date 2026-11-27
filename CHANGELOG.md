@@ -4,6 +4,53 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-11-27
+
+### Added
+
+- Reasoning passthrough. When the selected free model emits thinking content,
+  non-streaming responses expose it as `message.reasoning_content` and streaming
+  responses emit `delta.reasoning_content` chunks before the answer. The bridge
+  reads `session.prompt` through OpenCode's global `/api/event` feed because
+  `session.generate` discards reasoning entirely.
+- Live reasoning streaming. Reasoning deltas are forwarded as they arrive.
+  Answer text remains buffered until the complete JSON envelope can be parsed,
+  so a partial tool call is never emitted as plain content.
+- Durable reasoning reconciliation. If a batched delta is missed, the bridge
+  fills only the missing tail from OpenCode's `reasoning.ended` text instead of
+  duplicating the stream.
+- `OPENCODE_FREE_PROMPT_EVENTS` (`1` by default). Set to `0` to force the legacy
+  `session.generate` path, which returns text and usage but no reasoning.
+
+### Fixed
+
+- Provider failures on the prompt path arrive as `session.step.failed` and
+  `session.execution.failed` events, not HTTP errors. They are now mapped to the
+  same `429`, context-overflow, and `502` responses as the legacy path, and a
+  free-tier `429` still rotates egress and retries once in a fresh session.
+- A streaming response is never retried after reasoning has reached the client,
+  because that would duplicate output on the wire.
+- A client disconnect aborts the upstream generation instead of leaving it
+  running until the bridge timeout.
+- Event-feed frames from other OpenCode sessions are ignored before any field is
+  read, cached, logged, or forwarded.
+
+### Changed
+
+- The inference project disables OpenCode auto-compaction. The bridge already
+  compacts at 95% estimated context usage, and OpenCode's compactor could make
+  extra model calls and rewrite session history during a single request.
+- Prompt sessions leave permissions at OpenCode's defaults. The free-tier gate
+  rejected sessions with a deny-all ruleset using the same misleading
+  "Free usage limit reached" error. Native tools remain suppressed by
+  `tool_choice: "none"` in the project config, and a native tool attempt is
+  detected as a protocol failure.
+- Event-subscription failure before prompting falls back to `session.generate`,
+  preserving compatibility with older servers and mock tests.
+- Empty-response retries use a fresh session because `session.prompt` records
+  the first attempt in history.
+- Bridge version `2.9.0`.
+
 ## [2.8.1] - 2026-11-27
 
 ### Fixed

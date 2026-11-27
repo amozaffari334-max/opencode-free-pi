@@ -47,6 +47,7 @@ import {
   resolveApiKey,
   resolveVariantWithFallback,
   selectSummarizerModel,
+  serviceAuth,
   splitTextByTokenBudget,
   toOpenAIAliasModel,
   toOpenAIModel,
@@ -71,6 +72,10 @@ const LOOPBACK_ONLY = LOOPBACK_BINDS.has(BRIDGE_BIND_HOST);
 const DEBUG = process.env.OPENCODE_FREE_DEBUG === "1";
 const GENERATE_TIMEOUT_MS = Number(process.env.OPENCODE_FREE_TIMEOUT_MS || 180000);
 const RETRY_EMPTY = process.env.OPENCODE_FREE_RETRY_EMPTY !== "0";
+// Read reasoning and stream it as it arrives from OpenCode's event feed. When
+// disabled, or when the feed is unavailable, fall back to session.generate,
+// which returns text and usage only.
+const PROMPT_EVENTS = process.env.OPENCODE_FREE_PROMPT_EVENTS !== "0";
 const EGRESS_PROXY =
   process.env.OPENCODE_FREE_EGRESS_PROXY ||
   process.env.HTTPS_PROXY ||
@@ -391,6 +396,7 @@ function chunkText(text, size = 160) {
 }
 
 function sse(response, payload) {
+  if (response.writableEnded || response.destroyed) return;
   response.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
@@ -403,71 +409,140 @@ function baseChunk(id, model) {
   };
 }
 
-function writeStream(response, id, model, parsed, usage) {
-  response.writeHead(200, {
-    "content-type": "text/event-stream; charset=utf-8",
-    "cache-control": "no-cache, no-transform",
-    connection: "keep-alive",
-    "x-accel-buffering": "no",
-  });
-
+function createStreamWriter(response, id, model) {
   const base = baseChunk(id, model);
-  sse(response, {
-    ...base,
-    choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
-  });
+  let started = false;
+  let reasoningEmitted = "";
 
-  if (parsed.type === "tool_call" || parsed.type === "tool_calls") {
-    const calls = parsed.type === "tool_call" ? [parsed] : parsed.calls;
-    calls.forEach((call, index) => {
-      sse(response, {
-        ...base,
-        choices: [
-          {
-            index: 0,
-            delta: {
-              tool_calls: [
-                {
-                  index,
-                  id: call.id || callId(),
-                  type: "function",
-                  function: {
-                    name: call.name,
-                    arguments: JSON.stringify(call.arguments ?? {}),
-                  },
-                },
-              ],
-            },
-            finish_reason: null,
-          },
-        ],
-      });
+  const start = () => {
+    if (started || response.writableEnded || response.destroyed) return;
+    started = true;
+    response.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
     });
     sse(response, {
       ...base,
-      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+      choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
     });
-  } else {
-    for (const chunk of chunkText(parsed.text || "")) {
+  };
+
+  // Reasoning deltas arrive before the final JSON envelope, so they can be
+  // forwarded immediately. Text is buffered until it can be parsed safely.
+  const reasoning = (delta) => {
+    if (!delta || response.writableEnded || response.destroyed) return;
+    start();
+    reasoningEmitted += delta;
+    sse(response, {
+      ...base,
+      choices: [
+        {
+          index: 0,
+          delta: { reasoning_content: delta },
+          finish_reason: null,
+        },
+      ],
+    });
+  };
+
+  const finish = (parsed, usage, finalReasoning = "") => {
+    start();
+    if (finalReasoning && finalReasoning !== reasoningEmitted) {
+      // Prefer the durable reasoning.ended value. Deltas can stop short if a
+      // batch was lost; emit only the missing tail.
+      let suffix = "";
+      if (!reasoningEmitted) suffix = finalReasoning;
+      else if (finalReasoning.startsWith(reasoningEmitted)) {
+        suffix = finalReasoning.slice(reasoningEmitted.length);
+      }
+      if (suffix) {
+        reasoningEmitted += suffix;
+        sse(response, {
+          ...base,
+          choices: [
+            {
+              index: 0,
+              delta: { reasoning_content: suffix },
+              finish_reason: null,
+            },
+          ],
+        });
+      }
+    }
+
+    if (parsed.type === "tool_call" || parsed.type === "tool_calls") {
+      const calls = parsed.type === "tool_call" ? [parsed] : parsed.calls;
+      calls.forEach((call, index) => {
+        sse(response, {
+          ...base,
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index,
+                    id: call.id || callId(),
+                    type: "function",
+                    function: {
+                      name: call.name,
+                      arguments: JSON.stringify(call.arguments ?? {}),
+                    },
+                  },
+                ],
+              },
+              finish_reason: null,
+            },
+          ],
+        });
+      });
       sse(response, {
         ...base,
-        choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
+        choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+      });
+    } else {
+      for (const chunk of chunkText(parsed.text || "")) {
+        sse(response, {
+          ...base,
+          choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
+        });
+      }
+      sse(response, {
+        ...base,
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
       });
     }
-    sse(response, {
-      ...base,
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-    });
-  }
 
-  if (usage) {
-    sse(response, { ...base, choices: [], usage });
-  }
-  response.write("data: [DONE]\n\n");
-  response.end();
+    if (usage) {
+      sse(response, { ...base, choices: [], usage });
+    }
+    if (!response.writableEnded && !response.destroyed) {
+      response.write("data: [DONE]\n\n");
+      response.end();
+    }
+  };
+
+  const fail = (error) => {
+    if (!started) return false;
+    sse(response, {
+      error:
+        typeof error === "string"
+          ? { message: error, type: "server_error" }
+          : error,
+    });
+    if (!response.writableEnded && !response.destroyed) {
+      response.write("data: [DONE]\n\n");
+      response.end();
+    }
+    return true;
+  };
+
+  return { start, reasoning, finish, fail, isStarted: () => started };
 }
 
-function writeCompletion(response, id, model, parsed, usage) {
+function writeCompletion(response, id, model, parsed, usage, reasoning) {
   const isToolCall = parsed.type === "tool_call" || parsed.type === "tool_calls";
   const calls = isToolCall ? (parsed.type === "tool_call" ? [parsed] : parsed.calls) : [];
   const message = isToolCall
@@ -484,6 +559,7 @@ function writeCompletion(response, id, model, parsed, usage) {
         })),
       }
     : { role: "assistant", content: parsed.text || "" };
+  if (reasoning) message.reasoning_content = reasoning;
 
   sendJson(response, 200, {
     id,
@@ -568,6 +644,10 @@ async function createSession(service, model, variant, directory) {
   // The ID must use OpenCode's native timestamp format. The free-tier gateway
   // rejects other IDs with a misleading 429 "Free usage limit reached".
   const sessionId = createSessionId();
+  // Do not add a deny-all permission ruleset here. The free-tier gate rejects
+  // sessions with restrictive permissions using the same 503/429 "Free usage
+  // limit reached" message. Native tools are suppressed at the provider layer
+  // by `tool_choice: "none"` in the inference project config instead.
   const payload = {
     id: sessionId,
     title: "Pi bridge inference",
@@ -694,6 +774,310 @@ async function cleanupStaleSessions(service) {
   );
 }
 
+function parseEventFrame(frame) {
+  const data = [];
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+  }
+  if (data.length === 0) return null;
+  try {
+    return JSON.parse(data.join("\n"));
+  } catch {
+    return null;
+  }
+}
+
+/** Incremental reader for OpenCode's `data: <json>\n\n` event feed. */
+function createEventReader(body) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  return {
+    async next() {
+      for (;;) {
+        let boundary = buffer.indexOf("\n\n");
+        if (boundary === -1) {
+          // Tolerate CRLF from an intermediary without changing the frame JSON.
+          buffer = buffer.replace(/\r\n/g, "\n");
+          boundary = buffer.indexOf("\n\n");
+        }
+        if (boundary !== -1) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const event = parseEventFrame(frame);
+          if (event) return event;
+          continue;
+        }
+        const { value, done } = await reader.read();
+        if (done) return null;
+        buffer += decoder.decode(value, { stream: true });
+      }
+    },
+    async cancel() {
+      try {
+        await reader.cancel();
+      } catch {
+        // The stream is already closed.
+      }
+    },
+  };
+}
+
+async function openEventStream(service, signal) {
+  const base = String(service.url).replace(/\/+$/, "");
+  const response = await fetch(`${base}/api/event`, {
+    headers: {
+      authorization: serviceAuth(service),
+      accept: "text/event-stream",
+    },
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    let detail = "";
+    try {
+      detail = (await response.text()).slice(0, 300);
+    } catch {
+      // No error body.
+    }
+    const error = new Error(
+      `OpenCode event subscription failed (HTTP ${response.status})${detail ? `: ${detail}` : ""}`,
+    );
+    error.status = response.status;
+    error.code = "event_stream_unavailable";
+    throw error;
+  }
+  return response;
+}
+
+function addTokenUsage(total, tokens) {
+  if (!tokens) return total;
+  const usage =
+    total || { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+  usage.input += Number(tokens.input || 0);
+  usage.output += Number(tokens.output || 0);
+  usage.reasoning += Number(tokens.reasoning || 0);
+  usage.cache.read += Number(tokens.cache?.read || 0);
+  usage.cache.write += Number(tokens.cache?.write || 0);
+  return usage;
+}
+
+function eventFailure(event) {
+  const source = event?.data?.error || event?.data || {};
+  const error = new Error(formatServerError(source));
+  error.data = source;
+  error.status = source?.status;
+  if (source?.retryAfterMs !== undefined) error.retryAfterMs = source.retryAfterMs;
+  error.eventType = event?.type;
+  return error;
+}
+
+/**
+ * Generate through `session.prompt` and read the global OpenCode event feed.
+ *
+ * Unlike `session.generate`, which returns text and usage only, the runner
+ * publishes reasoning deltas, durable reasoning boundaries, text deltas, and
+ * step usage. The feed is global, so every event is matched against the exact
+ * bridge-created session ID before any field is read or forwarded.
+ */
+async function generateViaPrompt(service, sessionId, prompt, signal, options = {}) {
+  const response = await openEventStream(service, signal);
+  const reader = createEventReader(response.body);
+  const state = {
+    text: "",
+    reasoning: "",
+    tokens: null,
+    cost: 0,
+    terminal: null,
+  };
+  // Deltas and durable boundaries are keyed by assistant message and ordinal.
+  // A single step normally has one block, but providers may emit several; the
+  // durable `*.ended` text replaces only its own block, never the whole answer.
+  const fragments = new Map();
+  const messageOrder = new Map();
+  const fragmentFor = (data) => {
+    const messageID = String(data.assistantMessageID || "unknown");
+    if (!messageOrder.has(messageID)) messageOrder.set(messageID, messageOrder.size);
+    const ordinal = Number.isInteger(data.ordinal) ? data.ordinal : 0;
+    const key = `${messageID}\u0000${ordinal}`;
+    let fragment = fragments.get(key);
+    if (!fragment) {
+      fragment = {
+        messageID,
+        ordinal,
+        reasoningDelta: "",
+        reasoningEnded: null,
+        textDelta: "",
+        textEnded: null,
+      };
+      fragments.set(key, fragment);
+    }
+    return fragment;
+  };
+  const combined = (deltaField, endedField, fallback) => {
+    const text = [...fragments.values()]
+      .sort(
+        (left, right) =>
+          messageOrder.get(left.messageID) - messageOrder.get(right.messageID) ||
+          left.ordinal - right.ordinal,
+      )
+      .map((fragment) => fragment[endedField] || fragment[deltaField])
+      .join("");
+    return text || fallback;
+  };
+  let resolveTerminal;
+  const terminal = new Promise((resolve) => {
+    resolveTerminal = resolve;
+  });
+  let streamError = null;
+
+  const pump = (async () => {
+    try {
+      for (;;) {
+        const event = await reader.next();
+        if (!event) break;
+        if (event.type === "server.connected") continue;
+        // Never forward, cache, or log another session's event. This check is
+        // the boundary between OpenCode's global feed and the client response.
+        if (event.data?.sessionID !== sessionId) continue;
+
+        switch (event.type) {
+          case "session.reasoning.delta":
+            if (typeof event.data.delta === "string" && event.data.delta) {
+              const fragment = fragmentFor(event.data);
+              fragment.reasoningDelta += event.data.delta;
+              state.reasoning += event.data.delta;
+              if (options.onReasoningDelta) options.onReasoningDelta(event.data.delta);
+            }
+            break;
+          case "session.reasoning.ended":
+            if (typeof event.data.text === "string") {
+              fragmentFor(event.data).reasoningEnded = event.data.text;
+            }
+            break;
+          case "session.text.delta":
+            if (typeof event.data.delta === "string") {
+              const fragment = fragmentFor(event.data);
+              fragment.textDelta += event.data.delta;
+              state.text += event.data.delta;
+            }
+            break;
+          case "session.text.ended":
+            if (typeof event.data.text === "string") {
+              fragmentFor(event.data).textEnded = event.data.text;
+            }
+            break;
+          case "session.step.ended":
+            state.tokens = addTokenUsage(state.tokens, event.data.tokens);
+            state.cost += Number(event.data.cost || 0);
+            break;
+          case "session.step.failed":
+          case "session.execution.failed": {
+            if (!state.terminal) {
+              const error = eventFailure(event);
+              // Only reasoning already written to the client makes a retry
+              // unsafe. Text is buffered, and non-streaming callers receive
+              // nothing until the whole envelope is parsed.
+              if (options.onReasoningDelta && state.reasoning) error.outputStarted = true;
+              state.terminal = { ok: false, error };
+            }
+            resolveTerminal();
+            return;
+          }
+          case "session.execution.interrupted": {
+            if (!state.terminal) {
+              const error = new Error("OpenCode generation was interrupted");
+              error.code = "interrupted";
+              if (options.onReasoningDelta && state.reasoning) error.outputStarted = true;
+              state.terminal = { ok: false, error };
+            }
+            resolveTerminal();
+            return;
+          }
+          case "session.execution.succeeded":
+            if (!state.terminal) state.terminal = { ok: true };
+            resolveTerminal();
+            return;
+          case "permission.asked":
+          case "session.tool.called": {
+            if (!state.terminal) {
+              const error = new Error(
+                "OpenCode attempted to execute a native tool. Bridge inference is text-only and Pi executes every tool.",
+              );
+              error.code = "native_tool_attempted";
+              error.outputStarted = Boolean(options.onReasoningDelta && state.reasoning);
+              state.terminal = { ok: false, error };
+            }
+            resolveTerminal();
+            return;
+          }
+          default:
+            break;
+        }
+      }
+    } catch (error) {
+      streamError = error;
+    } finally {
+      resolveTerminal();
+    }
+  })();
+
+  let abortHandler;
+  const aborted = new Promise((resolve) => {
+    abortHandler = () => resolve(true);
+    if (signal.aborted) abortHandler();
+    else signal.addEventListener("abort", abortHandler, { once: true });
+  });
+
+  try {
+    const prompted = await opencodeFetch(
+      service,
+      `/api/session/${encodeURIComponent(sessionId)}/prompt`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text: prompt }),
+        signal,
+      },
+    );
+    if (!prompted.ok) {
+      const error = new Error(
+        `OpenCode prompt failed (HTTP ${prompted.status}): ${formatServerError(prompted.data)}`,
+      );
+      error.status = prompted.status;
+      error.data = prompted.data;
+      throw error;
+    }
+
+    await Promise.race([terminal, aborted]);
+    if (signal.aborted) {
+      const reason =
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error("OpenCode generation timed out");
+      reason.code = "aborted";
+      throw reason;
+    }
+    if (!state.terminal) {
+      throw (
+        streamError ||
+        new Error("OpenCode event stream ended before the generation completed")
+      );
+    }
+    if (!state.terminal.ok) throw state.terminal.error;
+
+    return {
+      text: combined("textDelta", "textEnded", state.text),
+      reasoning: combined("reasoningDelta", "reasoningEnded", state.reasoning),
+      tokens: state.tokens || undefined,
+      cost: state.cost,
+    };
+  } finally {
+    signal.removeEventListener("abort", abortHandler);
+    await reader.cancel();
+    await pump.catch(() => {});
+  }
+}
+
 async function generate(service, sessionId, prompt, signal, reasoningEffort) {
   const payload = { prompt };
   if (reasoningEffort) payload.reasoning_effort = reasoningEffort;
@@ -722,6 +1106,11 @@ async function generate(service, sessionId, prompt, signal, reasoningEffort) {
  * Run one generation, rotating the egress address and retrying once when the
  * free-tier wall is hit. The caller keeps the returned session ID so cleanup
  * always targets the live session.
+ *
+ * `session.prompt` reports provider failures as events, not HTTP statuses, so
+ * generateViaPrompt attaches the structured error and marks whether any
+ * reasoning text was already streamed. A response that has started cannot be
+ * retried without duplicating output.
  */
 async function generateWithRotation(
   service,
@@ -732,14 +1121,38 @@ async function generateWithRotation(
   model,
   variant,
   projectDirectory,
+  options = {},
 ) {
-  try {
+  const run = async (id) => {
+    if (PROMPT_EVENTS) {
+      try {
+        return {
+          result: await generateViaPrompt(service, id, prompt, signal, options),
+          sessionId: id,
+        };
+      } catch (error) {
+        if (error.code !== "event_stream_unavailable") throw error;
+        log(
+          "WARN",
+          `event feed unavailable; falling back to session.generate: ${error.message}`,
+        );
+      }
+    }
     return {
-      result: await generate(service, sessionId, prompt, signal, reasoningEffort),
-      sessionId,
+      result: await generate(service, id, prompt, signal, reasoningEffort),
+      sessionId: id,
     };
+  };
+
+  try {
+    return await run(sessionId);
   } catch (error) {
-    if (!error.data || !isRateLimitError(error.data) || !(await rotateEgress())) {
+    if (
+      !error.data ||
+      !isRateLimitError(error.data) ||
+      error.outputStarted ||
+      !(await rotateEgress())
+    ) {
       throw error;
     }
 
@@ -747,10 +1160,7 @@ async function generateWithRotation(
     const nextSessionId = await createSession(service, model, variant, projectDirectory);
     log("INFO", `rate limit retry on fresh egress; opencodeSession=${nextSessionId}`);
     try {
-      return {
-        result: await generate(service, nextSessionId, prompt, signal, reasoningEffort),
-        sessionId: nextSessionId,
-      };
+      return await run(nextSessionId);
     } catch (error) {
       // The outer handler still holds the old session ID. If the retry fails,
       // delete the replacement here or it remains in the ledger until restart.
@@ -1338,6 +1748,19 @@ async function handleChat(request, response, body) {
   const timeout = setTimeout(() => {
     abortController.abort(new Error("OpenCode generation timed out"));
   }, GENERATE_TIMEOUT_MS);
+  const streamWriter = wantsStream
+    ? createStreamWriter(response, requestId, modelId)
+    : null;
+  const reasoningStream = streamWriter
+    ? (delta) => streamWriter.reasoning(delta)
+    : null;
+  let clientClosed = false;
+  const onClientClose = () => {
+    if (response.writableEnded) return;
+    clientClosed = true;
+    abortController.abort(new Error("client disconnected"));
+  };
+  response.once("close", onClientClose);
 
   let sessionId;
   try {
@@ -1372,11 +1795,12 @@ async function handleChat(request, response, body) {
         model,
         variant,
         projectDirectory,
+        { onReasoningDelta: reasoningStream },
       );
       result = generation.result;
       sessionId = generation.sessionId;
     } catch (error) {
-      if (reasoningEffort && isReasoningRejection(error)) {
+      if (reasoningEffort && !error.outputStarted && isReasoningRejection(error)) {
         log(
           "WARN",
           `request ${requestId} OpenCode rejected reasoning_effort "${reasoningEffort}" (${formatServerError(error.data)}); retrying once without reasoning_effort`,
@@ -1397,6 +1821,7 @@ async function handleChat(request, response, body) {
           model,
           undefined,
           projectDirectory,
+          { onReasoningDelta: reasoningStream },
         );
         result = generation.result;
         sessionId = generation.sessionId;
@@ -1406,9 +1831,15 @@ async function handleChat(request, response, body) {
     }
 
     let text = String(result.text || "");
-    if (!text.trim() && RETRY_EMPTY) {
+    // A streaming response that already emitted reasoning cannot restart in a
+    // fresh session without duplicating that reasoning in the client's stream.
+    if (!text.trim() && RETRY_EMPTY && !streamWriter?.isStarted()) {
       log("WARN", `request ${requestId} empty response; retrying once with a protocol reminder`);
       const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Do not emit XML, DSML, <｜DSML｜ ...>, <tool_call>, or any other tool-call markup. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
+      // session.prompt records the first user message in history. Start the
+      // retry in a fresh session so the model does not see the empty attempt.
+      await deleteSession(service, sessionId);
+      sessionId = await createSession(service, model, variant, projectDirectory);
       const generation = await generateWithRotation(
         service,
         sessionId,
@@ -1418,6 +1849,7 @@ async function handleChat(request, response, body) {
         model,
         variant,
         projectDirectory,
+        { onReasoningDelta: reasoningStream },
       );
       result = generation.result;
       sessionId = generation.sessionId;
@@ -1448,27 +1880,30 @@ async function handleChat(request, response, body) {
     }
 
     if (parsed.type === "empty") {
-      return sendJson(
-        response,
-        502,
-        openaiError(
-          "The OpenCode backend returned no text. The bridge retried once automatically. Retry the request, or try another free model.",
-          "empty_response",
-          "server_error",
-        ),
+      const error = openaiError(
+        "The OpenCode backend returned no text. The bridge retried once automatically. Retry the request, or try another free model.",
+        "empty_response",
+        "server_error",
       );
+      if (streamWriter?.isStarted()) {
+        streamWriter.fail(error.error);
+        return;
+      }
+      return sendJson(response, 502, error);
     }
 
-    if (wantsStream) {
-      writeStream(response, requestId, modelId, parsed, usage);
+    if (streamWriter) {
+      streamWriter.finish(parsed, usage, result.reasoning || "");
     } else {
-      writeCompletion(response, requestId, modelId, parsed, usage);
+      writeCompletion(response, requestId, modelId, parsed, usage, result.reasoning || "");
     }
   } catch (error) {
     const aborted = abortController.signal.aborted;
-    const message = aborted
-      ? `OpenCode generation timed out after ${GENERATE_TIMEOUT_MS} ms`
-      : error.message || String(error);
+    const message = clientClosed
+      ? "client disconnected"
+      : aborted
+        ? `OpenCode generation timed out after ${GENERATE_TIMEOUT_MS} ms`
+        : error.message || String(error);
     log("ERROR", `request ${requestId} failed: ${message}`);
 
     if (aborted && sessionId) {
@@ -1483,42 +1918,45 @@ async function handleChat(request, response, body) {
       }
     }
 
-    if (error.data && isContextOverflowError(error.data)) {
-      return sendJson(
-        response,
-        400,
-        openaiError(
-          contextOverflowMessage(error.data),
-          "context_length_exceeded",
-          "invalid_request_error",
-        ),
-      );
-    }
+    // The socket is gone; there is no one to receive an OpenAI error payload.
+    if (clientClosed) return;
 
-    if (error.data && isRateLimitError(error.data)) {
-      return sendJson(
-        response,
-        429,
-        openaiError(
-          `${formatServerError(error.data)} The free-tier quota is enforced by the local OpenCode server. The bridge requests a fresh WARP/Psiphon egress address automatically; retry after a short delay.`,
-          "rate_limit_exceeded",
-          "rate_limit_error",
-        ),
-        { "retry-after": "15" },
-      );
-    }
-
-    return sendJson(
-      response,
-      502,
-      openaiError(
-        `${message}. Ensure the OpenCode background service is running: opencode service status`,
-        "opencode_error",
-        "server_error",
-      ),
+    let status = 502;
+    let payload = openaiError(
+      `${message}. Ensure the OpenCode background service is running: opencode service status`,
+      "opencode_error",
+      "server_error",
     );
+    let extraHeaders = {};
+
+    if (error.data && isContextOverflowError(error.data)) {
+      status = 400;
+      payload = openaiError(
+        contextOverflowMessage(error.data),
+        "context_length_exceeded",
+        "invalid_request_error",
+      );
+    } else if (error.data && isRateLimitError(error.data)) {
+      status = 429;
+      extraHeaders = { "retry-after": "15" };
+      payload = openaiError(
+        `${formatServerError(error.data)} The free-tier quota is enforced by the local OpenCode server. The bridge requests a fresh WARP/Psiphon egress address automatically; retry after a short delay.`,
+        "rate_limit_exceeded",
+        "rate_limit_error",
+      );
+    }
+
+    // Once reasoning has been emitted the status line and headers are gone.
+    // Terminate the SSE stream with an error frame instead of corrupt JSON.
+    if (streamWriter?.isStarted() || response.headersSent) {
+      if (streamWriter) streamWriter.fail(payload.error);
+      else if (!response.writableEnded) response.end();
+      return;
+    }
+    return sendJson(response, status, payload, extraHeaders);
   } finally {
     clearTimeout(timeout);
+    response.off("close", onClientClose);
     if (sessionId) await deleteSession(service, sessionId);
   }
 }
