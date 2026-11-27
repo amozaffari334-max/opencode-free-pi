@@ -349,6 +349,12 @@ and `ls` are available with `--tools read,grep,find,ls`. The bridge supports
 single and multiple tool calls in one response; Pi executes them and sends the
 results back.
 
+`npm run test:pi` reproduces the `read`, `bash`, `write`, and `edit` checks
+against the running bridge. It drives the real Pi harness, verifies each
+`tool_execution_end` succeeded, and checks the file contents written and edited
+by Pi. It also compares Pi's loaded model catalog and context/output limits with
+`/v1/models`.
+
 ### Tool-call protocol
 
 The model must return exactly one JSON object:
@@ -704,6 +710,20 @@ completions, so it consumes a small amount of the free-tier quota. It checks
 local and public `/health`, `/v1/models`, and `/v1/chat/completions` with
 missing, wrong, and valid bearer tokens, including streaming and 40 repeated
 health requests.
+
+Run the Pi tool-calling test against the local bridge:
+
+```bash
+npm run test:pi
+```
+
+It requires the installed `opencode-free` provider, a running bridge, and
+OpenCode. The test asks Pi to execute `read`, `bash`, `write`, and `edit`,
+asserts that every tool completed without an error, and verifies the final file
+contents. It also confirms Pi's live model list and context/output limits match
+`/v1/models`. It consumes a small amount of quota and is not part of `npm test`.
+Set `OPENCODE_FREE_TEST_MODEL` to test a specific model; otherwise it uses
+`deepseek-v4.1-flash-free` when the live catalog offers it.
 
 ### Remote-access notes
 

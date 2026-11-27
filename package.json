@@ -19,6 +19,7 @@
   "scripts": {
     "check": "node --check opencode-free/lib.mjs && node --check opencode-free/bridge.mjs && bash -n opencode-free/bootstrap.sh && bash -n opencode-free/startup-lib.sh && bash -n opencode-free/start-remote.sh && bash -n opencode-free/srvus-tunnel.sh && bash -n opencode-free/install.sh && node -e \"JSON.parse(require('node:fs').readFileSync('.devcontainer/devcontainer.json','utf8'))\"",
     "test": "node --test test/*.test.mjs",
+    "test:pi": "node test/pi-tools.mjs",
     "test:remote": "node test/remote-smoke.mjs",
     "start-remote": "./opencode-free/start-remote.sh",
     "install-provider": "./opencode-free/install.sh"

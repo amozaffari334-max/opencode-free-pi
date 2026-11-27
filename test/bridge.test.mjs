@@ -69,6 +69,16 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
   const created = [];
   const deleted = [];
   const generated = [];
+  let catalog = [
+    {
+      providerID: "opencode",
+      modelID: "mock-free",
+      name: "Mock Free",
+      cost: [],
+      limit: { context: 4096, output: 1024 },
+      variants: [],
+    },
+  ];
   const mock = http.createServer((request, response) => {
     request.resume();
     const url = new URL(request.url, "http://localhost");
@@ -76,18 +86,7 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
       return json(response, 200, { data: { ok: true } });
     }
     if (url.pathname === "/api/model") {
-      return json(response, 200, {
-        data: [
-          {
-            providerID: "opencode",
-            modelID: "mock-free",
-            name: "Mock Free",
-            cost: [],
-            limit: { context: 4096, output: 1024 },
-            variants: [],
-          },
-        ],
-      });
+      return json(response, 200, { data: catalog });
     }
     if (url.pathname === "/api/session" && request.method === "POST") {
       const id = `session-${created.length + 1}`;
@@ -154,6 +153,56 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
   try {
     const health = await waitForBridge(bridgePort, key);
     assert.equal(health.rateLimit.rotateOn429, true);
+
+    // The catalog must be read from OpenCode on every request, not cached from
+    // a hard-coded list. Change the mock upstream and confirm both the list and
+    // retrieve routes follow it without restarting the bridge.
+    const firstModels = await fetch(`http://127.0.0.1:${bridgePort}/v1/models`, {
+      headers: { authorization: `Bearer ${key}` },
+    }).then((response) => response.json());
+    assert.equal(firstModels.data.length, 1);
+    assert.equal(firstModels.data[0].id, "mock-free");
+    assert.equal(firstModels.data[0].context_window, 4096);
+    assert.equal(firstModels.data[0].max_output_tokens, 1024);
+
+    catalog = [
+      {
+        providerID: "opencode",
+        modelID: "mock-free-v2",
+        name: "Mock Free V2",
+        cost: [],
+        limit: { context: 8192, output: 2048 },
+        variants: [],
+      },
+    ];
+    const secondModels = await fetch(`http://127.0.0.1:${bridgePort}/v1/models`, {
+      headers: { authorization: `Bearer ${key}` },
+    }).then((response) => response.json());
+    assert.deepEqual(
+      secondModels.data.map((model) => model.id),
+      ["mock-free-v2"],
+    );
+    assert.equal(secondModels.data[0].context_window, 8192);
+    assert.equal(secondModels.data[0].context_length, 8192);
+    assert.equal(secondModels.data[0].max_output_tokens, 2048);
+    assert.equal(secondModels.data[0].top_provider.context_length, 8192);
+
+    const staleModel = await fetch(
+      `http://127.0.0.1:${bridgePort}/v1/models/${encodeURIComponent("mock-free")}`,
+      { headers: { authorization: `Bearer ${key}` } },
+    );
+    assert.equal(staleModel.status, 404);
+
+    catalog = [
+      {
+        providerID: "opencode",
+        modelID: "mock-free",
+        name: "Mock Free",
+        cost: [],
+        limit: { context: 4096, output: 1024 },
+        variants: [],
+      },
+    ];
 
     const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
       method: "POST",

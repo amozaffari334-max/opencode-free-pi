@@ -34,7 +34,13 @@ All notable changes to this project are documented here. The format follows
 - Bridge-triggered WARP/Psiphon rotation on a free-tier `429`, with a single
   automatic retry on a fresh egress address.
 - `test/bridge.test.mjs` integration coverage for the rotation/retry path using
-  a mock OpenCode server and a fake `ouc` command.
+  a mock OpenCode server and a fake `ouc` command. The same test mutates the
+  mock catalog and confirms `/v1/models` and `/v1/models/{id}` follow OpenCode
+  without restarting the bridge.
+- `npm run test:pi` end-to-end coverage that drives the real Pi harness through
+  the bridge and verifies its `read`, `bash`, `write`, and `edit` tools execute
+  successfully. It also compares Pi's loaded model catalog and context/output
+  limits with `/v1/models`.
 - `/health` reports the configured rotation proxy and whether bridge-triggered
   rotation is enabled.
 
