@@ -18,10 +18,12 @@ bash start.sh
 1. installs missing base tools;
 2. installs a portable Node.js 22.19+ build when the image's Node is too old;
 3. restores persisted keys and configs when they exist;
-4. installs OpenCode, Pi, and OpenCode Unlimited when missing;
+4. installs OpenCode 2, Pi, and OpenCode Unlimited when missing; an existing
+   OpenCode 1 client is replaced because the bridge needs the v2 `service` API;
 5. installs the Pi provider from this checkout;
 6. starts OpenCode, WARP/Psiphon, the bridge, and the srv.us tunnel;
-7. installs `~/.bashrc` and `~/.zshrc` hooks so later shell starts do the same
+7. waits for the live model catalog before reporting readiness;
+8. installs `~/.bashrc` and `~/.zshrc` hooks so later shell starts do the same
    thing automatically.
 
 The first run can take several minutes. Watch progress with:
@@ -38,7 +40,10 @@ curl -H "Authorization: Bearer $(cat ~/.pi/agent/opencode-free-api-key)" \
   http://127.0.0.1:8787/health
 ```
 
-The health response must report `"bridge":"opencode-free"`.
+The health response must report `"bridge":"opencode-free"`. The startup log
+should also report `Model catalog is ready (N free model(s))`. The bridge warms
+the live catalog before reporting readiness, so Pi or `/model` never starts
+against a transient empty model list.
 
 ## Stop and start
 
