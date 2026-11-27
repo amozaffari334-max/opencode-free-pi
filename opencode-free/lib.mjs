@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.11.0";
+export const BRIDGE_VERSION = "2.11.1";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -683,6 +683,25 @@ export function escapePromptSection(value) {
 }
 
 /**
+ * Serialize prompt data without letting a pathologically deep value throw a
+ * RangeError out of buildPrompt. Request validation rejects deep bodies first;
+ * this is defense in depth for any caller that builds a prompt directly.
+ */
+function serializePromptSection(value) {
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    try {
+      return JSON.stringify(
+        "[bridge] this section was too deeply nested to serialize",
+      );
+    } catch {
+      return '"[bridge] unserializable prompt section"';
+    }
+  }
+}
+
+/**
  * Build the single inference prompt sent to OpenCode's session.prompt.
  *
  * OpenCode's build agent is the only agent trusted by the free-tier gate, and
@@ -753,8 +772,8 @@ export function buildPrompt(messages, tools, options = {}) {
   // caller-supplied response schema. Escape each one before interpolation so
   // no value can close a wrapper tag and inject a new protocol instruction.
   const systemText = escapePromptSection(systemParts.join("\n\n"));
-  const toolText = escapePromptSection(JSON.stringify(toolDefs, null, 2));
-  const conversationText = escapePromptSection(JSON.stringify(conversation, null, 2));
+  const toolText = escapePromptSection(serializePromptSection(toolDefs));
+  const conversationText = escapePromptSection(serializePromptSection(conversation));
   const formatInstruction = escapePromptSection(
     responseFormatInstruction(options.responseFormat),
   );
@@ -1070,47 +1089,44 @@ function normalizeParsed(value, availableNames) {
  * inside JSON strings. The result is still JSON, just with valid escapes.
  */
 function escapeJsonControlCharacters(text) {
-  let result = "";
+  // Fast path: almost every protocol envelope is already valid JSON.
+  if (!/[\u0000-\u001f]/.test(text)) return text;
+
+  const parts = [];
+  let segmentStart = 0;
   let inString = false;
   let escaped = false;
+  let changed = false;
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
     if (escaped) {
-      result += char;
       escaped = false;
       continue;
     }
     if (char === "\\") {
-      result += char;
       escaped = true;
       continue;
     }
     if (char === '"') {
       inString = !inString;
-      result += char;
       continue;
     }
-    if (inString) {
-      if (char === "\n") {
-        result += "\\n";
-        continue;
-      }
-      if (char === "\r") {
-        result += "\\r";
-        continue;
-      }
-      if (char === "\t") {
-        result += "\\t";
-        continue;
-      }
-      if (char.charCodeAt(0) < 0x20) {
-        result += `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
-        continue;
-      }
+    if (!inString) continue;
+    let replacement = null;
+    if (char === "\n") replacement = "\\n";
+    else if (char === "\r") replacement = "\\r";
+    else if (char === "\t") replacement = "\\t";
+    else if (char.charCodeAt(0) < 0x20) {
+      replacement = `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
     }
-    result += char;
+    if (replacement === null) continue;
+    parts.push(text.slice(segmentStart, index), replacement);
+    segmentStart = index + 1;
+    changed = true;
   }
-  return result;
+  if (!changed) return text;
+  parts.push(text.slice(segmentStart));
+  return parts.join("");
 }
 
 /**
@@ -1118,34 +1134,38 @@ function escapeJsonControlCharacters(text) {
  * string. A plain regex would corrupt legitimate text such as `"a,}"`.
  */
 function stripTrailingCommas(text) {
-  let result = "";
+  const parts = [];
+  let segmentStart = 0;
   let inString = false;
   let escaped = false;
+  let changed = false;
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
     if (escaped) {
-      result += char;
       escaped = false;
       continue;
     }
     if (char === "\\") {
-      result += char;
       escaped = true;
       continue;
     }
     if (char === '"') {
       inString = !inString;
-      result += char;
       continue;
     }
     if (!inString && char === ",") {
       let next = index + 1;
       while (next < text.length && /\s/.test(text[next])) next++;
-      if (text[next] === "}" || text[next] === "]") continue;
+      if (text[next] === "}" || text[next] === "]") {
+        parts.push(text.slice(segmentStart, index));
+        segmentStart = index + 1;
+        changed = true;
+      }
     }
-    result += char;
   }
-  return result;
+  if (!changed) return text;
+  parts.push(text.slice(segmentStart));
+  return parts.join("");
 }
 
 /** Parse JSON, tolerating the raw newlines models sometimes emit in strings. */
@@ -1448,11 +1468,22 @@ export function parseModelOutput(text, availableToolNames = new Set()) {
   const raw = String(text ?? "").trim();
   if (!raw) return { type: "empty", text: "" };
 
+  // A response that begins with the bridge protocol but is not valid JSON is a
+  // truncated or corrupted envelope, not a plain-text answer. Returning it as
+  // final text would leak half a protocol object (and possibly tool arguments)
+  // to the user. Treat it as empty so the caller retries or returns a clean
+  // error instead.
+  const protocolLike =
+    /^\s*(?:```(?:json)?\s*)?\{\s*"(?:type|pi_tool_call)"\s*:/i.test(raw);
+
   const candidates = [raw];
   for (const match of raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
     candidates.push(match[1].trim());
   }
-  candidates.push(...extractJsonFragments(raw));
+  // When the whole response is a malformed protocol envelope, do not mine
+  // balanced objects out of it: they may be tool arguments (or argument text)
+  // that must never become visible answer content.
+  if (!protocolLike) candidates.push(...extractJsonFragments(raw));
 
   for (const candidate of candidates) {
     const parsed = tryParseJson(candidate);
@@ -1468,13 +1499,16 @@ export function parseModelOutput(text, availableToolNames = new Set()) {
 
   // DeepSeek models sometimes emit native DSML/XML tool markup instead of the
   // JSON protocol. Recover those calls before falling back to a text answer.
-  const xmlCalls = parseXmlToolCalls(raw, availableToolNames);
+  // Never mine XML out of a response that started as a (malformed) JSON
+  // envelope: tool markup there is data or an injection attempt, not protocol.
+  const xmlCalls = protocolLike ? [] : parseXmlToolCalls(raw, availableToolNames);
   if (xmlCalls.length === 1) return { type: "tool_call", ...xmlCalls[0] };
   if (xmlCalls.length > 1) return { type: "tool_calls", calls: xmlCalls };
 
   // Some models return a bare tool-call object without a type field, or a
   // final answer that is not JSON. Prefer a recognizable tool call; otherwise
   // return the raw text so the user still sees the model's answer.
+  if (protocolLike) return { type: "empty", text: "" };
   return { type: "final", text: raw };
 }
 
@@ -1514,7 +1548,7 @@ export function createIncrementalEnvelopeParser(options = {}) {
   let invalid = false;
   let conflict = false;
   let pendingText = "";
-  let emittedText = "";
+  let emittedParts = [];
   let streamed = false;
 
   // One JSON string value at a time.
@@ -1524,7 +1558,7 @@ export function createIncrementalEnvelopeParser(options = {}) {
   let stringEscape = false;
   let unicodeDigits = null;
   let pendingSurrogate = "";
-  let delivery = "";
+  let deliveryParts = [];
 
   // A non-text value is skipped without being decoded. `skipScalarPartial`
   // distinguishes an empty value (invalid) from a number or literal that ended
@@ -1546,7 +1580,7 @@ export function createIncrementalEnvelopeParser(options = {}) {
     invalid = false;
     conflict = false;
     pendingText = "";
-    emittedText = "";
+    emittedParts = [];
     streamed = false;
     stringTarget = null;
     stringValue = "";
@@ -1554,7 +1588,7 @@ export function createIncrementalEnvelopeParser(options = {}) {
     stringEscape = false;
     unicodeDigits = null;
     pendingSurrogate = "";
-    delivery = "";
+    deliveryParts = [];
     skipStack = [];
     skipString = false;
     skipEscape = false;
@@ -1562,9 +1596,10 @@ export function createIncrementalEnvelopeParser(options = {}) {
   };
 
   const flushDelivery = () => {
-    if (!delivery) return;
-    const chunk = delivery;
-    delivery = "";
+    if (deliveryParts.length === 0) return;
+    const chunk = deliveryParts.join("");
+    deliveryParts = [];
+    emittedParts.push(chunk);
     if (onTextDelta) onTextDelta(chunk);
   };
 
@@ -1572,9 +1607,8 @@ export function createIncrementalEnvelopeParser(options = {}) {
     if (!text) return;
     if (stringTarget === "text") {
       if (type === "final") {
-        emittedText += text;
         streamed = true;
-        delivery += text;
+        deliveryParts.push(text);
       } else if (!typeSeen) {
         // The type may legally appear after text. Hold the decoded value until
         // the envelope identifies itself instead of streaming it optimistically.
@@ -1620,9 +1654,8 @@ export function createIncrementalEnvelopeParser(options = {}) {
     const text = pendingText;
     pendingText = "";
     if (type === "final") {
-      emittedText += text;
       streamed = true;
-      delivery += text;
+      deliveryParts.push(text);
     }
   };
 
@@ -1977,7 +2010,7 @@ export function createIncrementalEnvelopeParser(options = {}) {
       flushDelivery();
       return {
         type,
-        text: type === "final" ? emittedText : "",
+        text: type === "final" ? emittedParts.join("") : "",
         streamed,
         complete,
         conflict,
@@ -1987,7 +2020,7 @@ export function createIncrementalEnvelopeParser(options = {}) {
     },
     reset,
     hasStreamed: () => streamed,
-    text: () => emittedText,
+    text: () => emittedParts.join(""),
   };
 }
 

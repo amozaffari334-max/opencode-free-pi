@@ -534,6 +534,11 @@ levels available for the current model, and usage.
 | `OPENCODE_FREE_OUC_BIN` | `ouc` | OpenCode Unlimited command used for rotation |
 | `OPENCODE_FREE_SRVUS_REMOTE_PORT` | `1` | Remote tunnel index passed to `ssh srv.us -R` |
 | `OPENCODE_FREE_TIMEOUT_MS` | `180000` | Generation timeout |
+| `OPENCODE_FREE_MAX_BODY_BYTES` | `26214400` | Maximum accepted request body (25 MiB); larger bodies return `413` |
+| `OPENCODE_FREE_MAX_BODY_DEPTH` | `256` | Maximum JSON nesting depth; deeper bodies return `400` |
+| `OPENCODE_FREE_MAX_RESPONSE_CHARS` | `8388608` | Maximum answer/reasoning text per inference (8 MiB); larger responses end with `response_too_large` |
+| `OPENCODE_FREE_MAX_EVENT_FRAME_CHARS` | 2× response cap + 64 KiB | Maximum single upstream event frame |
+| `OPENCODE_FREE_SRVUS_RECONNECT_SECONDS` | `5` | Delay before the tunnel supervisor reconnects a dead SSH child |
 | `OPENCODE_FREE_RETRY_EMPTY` | `1` | Retry an empty model response once (`0` disables) |
 | `OPENCODE_FREE_PROMPT_EVENTS` | `1` | Read `session.prompt` events for reasoning and live streaming (`0` forces legacy `session.generate`, which has no reasoning) |
 | `OPENCODE_FREE_DEBUG` | unset | Log reasoning/variant resolution and response previews; errors always go to stderr |
@@ -1179,7 +1184,7 @@ SDK and persistence tests were run on 2026-11-27 against bridge 2.4.0.
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.11.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.11.1","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"sessions":0,"uptimeSeconds":42,"memory":{"rssBytes":67420160,"heapUsedBytes":14523392},"limits":{"maxResponseChars":8388608,"maxEventFrameChars":16842752,"maxBodyBytes":26214400,"maxBodyDepth":256},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -1195,9 +1200,15 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passes 87/87, including mock-OpenCode integration tests that prove a
+`npm test` passes 88/88, including mock-OpenCode integration tests that prove a
 free-tier `429` triggers one `ouc hop`, a fresh session, and a successful retry,
-then returns `429` with `Retry-After` during the rotation cooldown. New 2.9.0
+then returns `429` with `Retry-After` during the rotation cooldown. `npm run
+test:chaos` adds 13/13 resilience scenarios: slow-reader backpressure, a
+~100K-token compaction, fuzzed requests, prompt injection, truncated envelopes,
+response-size caps, `SIGKILL` recovery, upstream hang/drop, tunnel-child
+reconnect, 429 cooldown, OpenCode shutdown, and client disconnects. The full
+scenario matrix, recovery timings, memory measurements, and fixes are in
+[CHAOS-REPORT.md](CHAOS-REPORT.md). New 2.9.0
 tests prove reasoning is exposed as `reasoning_content`, streaming reasoning
 arrives before content, frames from a foreign session are never forwarded, and
 a free-tier failure delivered as a prompt event rotates and retries. New 2.10.0
@@ -1209,7 +1220,7 @@ that tool-call text and arguments never enter `delta.content`; that malformed
 final-to-tool-call switches fail without leaking arguments; that prompt
 sections resist tag injection; and that the watchdog adopts an existing bridge,
 restarts a `SIGKILL`ed process, defers to an occupied port, and backs off during
-a crash loop. CI runs the same check and test commands on Node.js 22. Live
+a crash loop. CI runs the same check, test, and chaos commands on Node.js 22. Live
 2.10.0 checks through the public srv.us tunnel verified the same payloads, and
 Pi 1.6.1 recorded the API's exact `input`, `output`, `cacheRead`, `reasoning`,
 and `totalTokens` counts without local estimation. Another
@@ -1426,6 +1437,7 @@ not set
     ├── lib.test.mjs    Dependency-free unit tests for model filtering, thinking, and parsing
     ├── bridge.test.mjs Mock-OpenCode integration test for 429 rotation/retry
     ├── zero-touch.test.mjs Mock llama.cpp discovery, /props, and XML tool-call recovery
+    ├── chaos/          Quota-free resilience/chaos scenarios (backpressure, fuzz, kill -9)
     └── remote-smoke.mjs  Live tunnel/auth/routing smoke test (not part of npm test)
 ```
 
@@ -1447,6 +1459,7 @@ the live-only catalog rule:
 ```bash
 npm run check
 npm test
+npm run test:chaos
 ```
 
 4. Test against a running OpenCode server and a live free model.

@@ -36,3 +36,6 @@ jobs:
 
       - name: Run the test suite
         run: npm test
+
+      - name: Run the chaos suite
+        run: npm run test:chaos

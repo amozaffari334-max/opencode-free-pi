@@ -100,6 +100,7 @@ test("CI runs checks and tests on Node 22 for main", () => {
   assert.match(workflow, /npm ci/);
   assert.match(workflow, /npm run check/);
   assert.match(workflow, /npm test/);
+  assert.match(workflow, /npm run test:chaos/);
 
   const lockfile = JSON.parse(read("package-lock.json"));
   assert.equal(lockfile.lockfileVersion, 3);

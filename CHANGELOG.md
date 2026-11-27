@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.1] - 2026-11-27
+
+### Added
+
+- A resilience/chaos suite (`test/chaos/`) with 13 scenarios covering SSE
+  backpressure, ~100K-token compaction, malformed requests, prompt injection,
+  truncated envelopes, response-size caps, `SIGKILL` recovery, upstream
+  hang/network drop, tunnel-child reconnect, 429 rotation cooldown, OpenCode
+  shutdown, and client disconnects. Every scenario uses a local mock OpenCode
+  server, so it consumes no free-tier quota. CI now runs `npm run test:chaos`
+  after the main suite.
+- `/health` now reports the live session count, uptime, RSS/heap usage, and the
+  active request/frame/body limits so operators can verify the safety caps.
+- `OPENCODE_FREE_SRVUS_RECONNECT_SECONDS` controls the srv.us reconnect delay
+  for both production tuning and deterministic tests.
+
+### Fixed
+
+- SSE writers now honor `response.write()` backpressure. A slow reader pauses
+  the upstream event reader after each event instead of letting the bridge
+  buffer the entire answer in memory.
+- Request parsing returns correct status codes: 400 for invalid JSON, malformed
+  URLs, or non-object bodies; 413 for oversized bodies; 405 with an `Allow`
+  header for wrong methods; 404 for unknown routes. Deeply nested JSON is
+  rejected before prompt serialization.
+- Response and event-frame sizes are bounded (8 MiB of answer text by default)
+  and oversized upstream responses end with a clean `response_too_large` error
+  instead of growing without limit.
+- A response that starts with the bridge protocol but is not valid JSON is
+  treated as empty rather than leaked as answer text. The bounded empty-response
+  retry now covers these truncated envelopes, and balanced objects nested inside
+  a malformed envelope are never mined for tool arguments or answer text.
+- JSON repair and incremental envelope accumulation no longer concatenate one
+  character at a time. Parsing a 4 MiB answer dropped from ~900 ms and ~411 MiB
+  of RSS to ~70 ms and ~14 MiB, keeping slow and large streams memory-stable.
+- The bridge survives malformed HTTP requests and client resets without hitting
+  the fatal `uncaughtException`/`unhandledRejection` exits.
+- The srv.us supervisor force-kills a wedged SSH child during shutdown so a
+  stuck tunnel cannot block restart.
+
 ## [2.11.0] - 2026-11-27
 
 ### Added

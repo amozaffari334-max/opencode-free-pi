@@ -74,6 +74,38 @@ const LOOPBACK_ONLY = LOOPBACK_BINDS.has(BRIDGE_BIND_HOST);
 const DEBUG = process.env.OPENCODE_FREE_DEBUG === "1";
 const GENERATE_TIMEOUT_MS = Number(process.env.OPENCODE_FREE_TIMEOUT_MS || 180000);
 const RETRY_EMPTY = process.env.OPENCODE_FREE_RETRY_EMPTY !== "0";
+/** Parse a positive numeric limit, falling back for unset or invalid values. */
+function limitFromEnv(value, fallback, minimum) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(minimum, Math.floor(parsed)) : fallback;
+}
+// Bound the memory one inference can consume. The largest free models expose a
+// ~131k-token output window (roughly 500 KiB of UTF-8 text), so 8 MiB leaves
+// ample headroom while stopping a malicious or broken upstream from growing the
+// bridge without limit. The same cap protects the event-frame reader.
+const MAX_RESPONSE_CHARS = limitFromEnv(
+  process.env.OPENCODE_FREE_MAX_RESPONSE_CHARS,
+  8 * 1024 * 1024,
+  1024,
+);
+const MAX_EVENT_FRAME_CHARS = limitFromEnv(
+  process.env.OPENCODE_FREE_MAX_EVENT_FRAME_CHARS,
+  // A durable session.text.ended frame repeats the whole answer and JSON
+  // escapes can double its size. Keep room for that while still refusing a
+  // frame that cannot possibly fit under the response cap.
+  Math.max(2 * 1024 * 1024, MAX_RESPONSE_CHARS * 2 + 64 * 1024),
+  1024,
+);
+const MAX_BODY_BYTES = limitFromEnv(
+  process.env.OPENCODE_FREE_MAX_BODY_BYTES,
+  25 * 1024 * 1024,
+  1024,
+);
+const MAX_BODY_DEPTH = limitFromEnv(
+  process.env.OPENCODE_FREE_MAX_BODY_DEPTH,
+  256,
+  16,
+);
 // Read reasoning and stream it as it arrives from OpenCode's event feed. When
 // disabled, or when the feed is unavailable, fall back to session.generate,
 // which returns text and usage only.
@@ -281,14 +313,20 @@ function setCors(response) {
 }
 
 function sendJson(response, status, payload, extraHeaders = {}) {
+  if (response.writableEnded || response.destroyed) return;
   const body = JSON.stringify(payload);
-  response.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": Buffer.byteLength(body),
-    "cache-control": "no-store",
-    ...extraHeaders,
-  });
-  response.end(body);
+  try {
+    response.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": Buffer.byteLength(body),
+      "cache-control": "no-store",
+      ...extraHeaders,
+    });
+    response.end(body);
+  } catch {
+    // A client can disappear between the readiness check and writeHead.
+    response.destroy();
+  }
 }
 
 function requireApiKey(request, response) {
@@ -310,30 +348,83 @@ function requireApiKey(request, response) {
   return false;
 }
 
-function readBody(request, limit = 25 * 1024 * 1024) {
+function requestError(message, status, code) {
+  const error = new Error(message);
+  error.status = status;
+  error.code = code;
+  return error;
+}
+
+function readBody(request, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let settled = false;
     const chunks = [];
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+
     request.on("data", (chunk) => {
+      if (settled) return;
       size += chunk.length;
       if (size > limit) {
-        reject(new Error(`request body too large (${size} bytes)`));
-        request.destroy();
+        chunks.length = 0;
+        fail(
+          requestError(
+            `request body too large (${size} bytes; limit ${limit} bytes)`,
+            413,
+            "request_too_large",
+          ),
+        );
+        // Discard the rest without buffering it. The response is sent by the
+        // server catch block; the connection is closed after this error.
+        request.resume();
         return;
       }
       chunks.push(chunk);
     });
     request.on("end", () => {
+      if (settled) return;
+      settled = true;
       const text = Buffer.concat(chunks).toString("utf8");
       if (!text.trim()) return resolve({});
       try {
         resolve(JSON.parse(text));
       } catch (error) {
-        reject(new Error(`invalid JSON request body: ${error.message}`));
+        reject(
+          requestError(
+            `invalid JSON request body: ${error.message}`,
+            400,
+            "invalid_json",
+          ),
+        );
       }
     });
-    request.on("error", reject);
+    request.on("aborted", () => {
+      fail(requestError("client aborted the request body", 400, "client_aborted"));
+    });
+    request.on("error", (error) => {
+      fail(requestError(error.message, 400, "request_body_error"));
+    });
   });
+}
+
+/** True when a parsed JSON value is nested deeper than the safe limit. */
+function exceedsNestingLimit(value, limit = MAX_BODY_DEPTH) {
+  const stack = [[value, 0]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop();
+    if (node === null || typeof node !== "object") continue;
+    if (depth > limit) return true;
+    if (Array.isArray(node)) {
+      for (const item of node) stack.push([item, depth + 1]);
+    } else {
+      for (const key of Object.keys(node)) stack.push([node[key], depth + 1]);
+    }
+  }
+  return false;
 }
 
 /**
@@ -395,11 +486,6 @@ function chunkText(text, size = 160) {
     chunks.push(characters.slice(index, index + size).join(""));
   }
   return chunks;
-}
-
-function sse(response, payload) {
-  if (response.writableEnded || response.destroyed) return;
-  response.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
 function baseChunk(id, model) {
@@ -475,64 +561,163 @@ function createStreamWriter(response, id, model, options = {}) {
   const base = baseChunk(id, model);
   const includeUsage = options.includeUsage === true;
   const stopFilter = createStopFilter(options.stop);
+  const queue = [];
   let started = false;
+  let closed = false;
   let reasoningEmitted = "";
   let textEmitted = "";
+  let blockedPromise = null;
+  let blockedResolve = null;
+
+  const writable = () =>
+    !closed && !response.writableEnded && !response.destroyed;
+
+  const releaseBlocker = () => {
+    if (!blockedPromise) return;
+    const resolve = blockedResolve;
+    blockedPromise = null;
+    blockedResolve = null;
+    resolve?.();
+  };
+
+  const markBlocked = () => {
+    if (blockedPromise) return;
+    blockedPromise = new Promise((resolve) => {
+      blockedResolve = resolve;
+    });
+    const done = () => {
+      response.off("drain", done);
+      response.off("close", done);
+      response.off("error", done);
+      releaseBlocker();
+      // Resume the queue as soon as the socket accepts more bytes.
+      pumpQueue();
+    };
+    response.once("drain", done);
+    response.once("close", done);
+    response.once("error", done);
+  };
+
+  const writeFrame = (frame) => {
+    if (!writable()) return false;
+    try {
+      if (response.write(frame) === false) {
+        markBlocked();
+        return false;
+      }
+      return true;
+    } catch {
+      closed = true;
+      releaseBlocker();
+      return false;
+    }
+  };
+
+  function pumpQueue() {
+    while (queue.length > 0 && writable() && !blockedPromise) {
+      const frame = queue.shift();
+      if (!writeFrame(frame)) break;
+    }
+  }
+
+  const enqueue = (frame) => {
+    if (!writable()) return;
+    queue.push(frame);
+    pumpQueue();
+  };
+
+  const frameFor = (payload) => `data: ${JSON.stringify(payload)}\n\n`;
 
   const start = () => {
-    if (started || response.writableEnded || response.destroyed) return;
+    if (started || !writable()) return;
     started = true;
-    response.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      connection: "keep-alive",
-      "x-accel-buffering": "no",
-    });
-    sse(response, {
-      ...base,
-      choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
-    });
+    try {
+      response.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+        "x-accel-buffering": "no",
+      });
+    } catch {
+      closed = true;
+      return;
+    }
+    enqueue(
+      frameFor({
+        ...base,
+        choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
+      }),
+    );
   };
 
   const emitContent = (text) => {
-    if (!text) return;
+    if (!text || !writable()) return;
     textEmitted += text;
     for (const chunk of chunkText(text)) {
-      sse(response, {
-        ...base,
-        choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
-      });
+      enqueue(
+        frameFor({
+          ...base,
+          choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
+        }),
+      );
     }
   };
 
   // Reasoning deltas arrive before the final JSON envelope, so they can be
   // forwarded immediately.
   const reasoning = (delta) => {
-    if (!delta || response.writableEnded || response.destroyed) return;
+    if (!delta || !writable()) return;
     start();
     reasoningEmitted += delta;
-    sse(response, {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: { reasoning_content: delta },
-          finish_reason: null,
-        },
-      ],
-    });
+    enqueue(
+      frameFor({
+        ...base,
+        choices: [
+          {
+            index: 0,
+            delta: { reasoning_content: delta },
+            finish_reason: null,
+          },
+        ],
+      }),
+    );
   };
 
   // Answer text is decoded live by createIncrementalEnvelopeParser. Tool-call
   // envelopes never call this path; their arguments stay buffered until the
   // complete JSON has been parsed.
   const text = (delta) => {
-    if (!delta || response.writableEnded || response.destroyed) return;
+    if (!delta || !writable()) return;
     start();
     emitContent(stopFilter.push(delta));
   };
 
-  const finish = (parsed, usage, finalReasoning = "") => {
+  const waitForDrain = async () => {
+    for (;;) {
+      if (!writable()) return;
+      if (blockedPromise) {
+        await blockedPromise;
+        continue;
+      }
+      if (queue.length > 0) {
+        pumpQueue();
+        if (queue.length > 0 && !blockedPromise) continue;
+      }
+      if (!blockedPromise && queue.length === 0) return;
+    }
+  };
+
+  const endResponse = async () => {
+    await waitForDrain();
+    if (!writable()) return;
+    try {
+      response.end();
+    } catch {
+      closed = true;
+    }
+  };
+
+  const finish = async (parsed, usage, finalReasoning = "") => {
     start();
     if (finalReasoning && finalReasoning !== reasoningEmitted) {
       // Prefer the durable reasoning.ended value. Deltas can stop short if a
@@ -544,16 +729,18 @@ function createStreamWriter(response, id, model, options = {}) {
       }
       if (suffix) {
         reasoningEmitted += suffix;
-        sse(response, {
-          ...base,
-          choices: [
-            {
-              index: 0,
-              delta: { reasoning_content: suffix },
-              finish_reason: null,
-            },
-          ],
-        });
+        enqueue(
+          frameFor({
+            ...base,
+            choices: [
+              {
+                index: 0,
+                delta: { reasoning_content: suffix },
+                finish_reason: null,
+              },
+            ],
+          }),
+        );
       }
     }
 
@@ -561,7 +748,7 @@ function createStreamWriter(response, id, model, options = {}) {
       if (textEmitted) {
         // A malformed model response mixed final text with a tool call. Never
         // append tool-call arguments after already-streamed content.
-        fail({
+        await fail({
           message:
             "The model returned a malformed response that mixed final text with a tool call.",
           type: "server_error",
@@ -571,33 +758,37 @@ function createStreamWriter(response, id, model, options = {}) {
       }
       const calls = parsed.type === "tool_call" ? [parsed] : parsed.calls;
       calls.forEach((call, index) => {
-        sse(response, {
-          ...base,
-          choices: [
-            {
-              index: 0,
-              delta: {
-                tool_calls: [
-                  {
-                    index,
-                    id: call.id || callId(),
-                    type: "function",
-                    function: {
-                      name: call.name,
-                      arguments: JSON.stringify(call.arguments ?? {}),
+        enqueue(
+          frameFor({
+            ...base,
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [
+                    {
+                      index,
+                      id: call.id || callId(),
+                      type: "function",
+                      function: {
+                        name: call.name,
+                        arguments: JSON.stringify(call.arguments ?? {}),
+                      },
                     },
-                  },
-                ],
+                  ],
+                },
+                finish_reason: null,
               },
-              finish_reason: null,
-            },
-          ],
-        });
+            ],
+          }),
+        );
       });
-      sse(response, {
-        ...base,
-        choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
-      });
+      enqueue(
+        frameFor({
+          ...base,
+          choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+        }),
+      );
     } else {
       emitContent(stopFilter.finish());
       const finalText = applyStopSequence(parsed.text || "", options.stop);
@@ -607,40 +798,48 @@ function createStreamWriter(response, id, model, options = {}) {
       if (finalText.startsWith(textEmitted)) {
         emitContent(finalText.slice(textEmitted.length));
       }
-      sse(response, {
-        ...base,
-        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-      });
+      enqueue(
+        frameFor({
+          ...base,
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        }),
+      );
     }
 
     // OpenAI only sends a usage chunk when the caller opts in with
     // stream_options.include_usage. Match that contract so a plain stream
     // never ends with an unsolicited usage frame.
     if (usage && includeUsage) {
-      sse(response, { ...base, choices: [], usage });
+      enqueue(frameFor({ ...base, choices: [], usage }));
     }
-    if (!response.writableEnded && !response.destroyed) {
-      response.write("data: [DONE]\n\n");
-      response.end();
-    }
+    enqueue("data: [DONE]\n\n");
+    await endResponse();
   };
 
-  const fail = (error) => {
+  const fail = async (error) => {
     if (!started) return false;
-    sse(response, {
-      error:
-        typeof error === "string"
-          ? { message: error, type: "server_error" }
-          : error,
-    });
-    if (!response.writableEnded && !response.destroyed) {
-      response.write("data: [DONE]\n\n");
-      response.end();
-    }
+    enqueue(
+      frameFor({
+        error:
+          typeof error === "string"
+            ? { message: error, type: "server_error" }
+            : error,
+      }),
+    );
+    enqueue("data: [DONE]\n\n");
+    await endResponse();
     return true;
   };
 
-  return { start, reasoning, text, finish, fail, isStarted: () => started };
+  return {
+    start,
+    reasoning,
+    text,
+    finish,
+    fail,
+    waitForDrain,
+    isStarted: () => started,
+  };
 }
 
 function writeCompletion(response, id, model, parsed, usage, reasoning) {
@@ -904,11 +1103,25 @@ function createEventReader(body) {
           boundary = buffer.indexOf("\n\n");
         }
         if (boundary !== -1) {
+          if (boundary > MAX_EVENT_FRAME_CHARS) {
+            throw requestError(
+              `OpenCode event frame exceeded ${MAX_EVENT_FRAME_CHARS} characters`,
+              502,
+              "event_frame_too_large",
+            );
+          }
           const frame = buffer.slice(0, boundary);
           buffer = buffer.slice(boundary + 2);
           const event = parseEventFrame(frame);
           if (event) return event;
           continue;
+        }
+        if (buffer.length > MAX_EVENT_FRAME_CHARS) {
+          throw requestError(
+            `OpenCode event stream produced an oversized frame (>${MAX_EVENT_FRAME_CHARS} characters)`,
+            502,
+            "event_frame_too_large",
+          );
         }
         const { value, done } = await reader.read();
         if (done) return null;
@@ -994,6 +1207,16 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
   const outputStarted = () =>
     Boolean(options.outputStarted?.()) ||
     Boolean(options.onReasoningDelta && state.reasoning);
+  const responseTooLarge = () => {
+    const error = new Error(
+      `OpenCode response exceeded the ${MAX_RESPONSE_CHARS}-character safety limit`,
+    );
+    error.code = "response_too_large";
+    error.outputStarted = outputStarted();
+    return error;
+  };
+  const withinLimit = (incoming = 0) =>
+    state.text.length + state.reasoning.length + incoming <= MAX_RESPONSE_CHARS;
   // Deltas and durable boundaries are keyed by assistant message and ordinal.
   // A single step normally has one block, but providers may emit several; the
   // durable `*.ended` text replaces only its own block, never the whole answer.
@@ -1048,6 +1271,11 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
         switch (event.type) {
           case "session.reasoning.delta":
             if (typeof event.data.delta === "string" && event.data.delta) {
+              if (!withinLimit(event.data.delta.length)) {
+                state.terminal = { ok: false, error: responseTooLarge() };
+                resolveTerminal();
+                return;
+              }
               const fragment = fragmentFor(event.data);
               fragment.reasoningDelta += event.data.delta;
               state.reasoning += event.data.delta;
@@ -1056,11 +1284,21 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
             break;
           case "session.reasoning.ended":
             if (typeof event.data.text === "string") {
+              if (event.data.text.length > MAX_RESPONSE_CHARS) {
+                state.terminal = { ok: false, error: responseTooLarge() };
+                resolveTerminal();
+                return;
+              }
               fragmentFor(event.data).reasoningEnded = event.data.text;
             }
             break;
           case "session.text.delta":
             if (typeof event.data.delta === "string") {
+              if (!withinLimit(event.data.delta.length)) {
+                state.terminal = { ok: false, error: responseTooLarge() };
+                resolveTerminal();
+                return;
+              }
               const fragment = fragmentFor(event.data);
               fragment.textDelta += event.data.delta;
               state.text += event.data.delta;
@@ -1069,6 +1307,11 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
             break;
           case "session.text.ended":
             if (typeof event.data.text === "string") {
+              if (event.data.text.length > MAX_RESPONSE_CHARS) {
+                state.terminal = { ok: false, error: responseTooLarge() };
+                resolveTerminal();
+                return;
+              }
               fragmentFor(event.data).textEnded = event.data.text;
             }
             break;
@@ -1118,6 +1361,10 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
           default:
             break;
         }
+        // Pause the upstream event reader while the client is not draining its
+        // socket. Without this, a slow SSE consumer makes Node buffer the whole
+        // answer in memory before the OS finally pushes back.
+        if (options.waitForDrain) await options.waitForDrain();
       }
     } catch (error) {
       streamError = error;
@@ -1203,7 +1450,17 @@ async function generate(service, sessionId, prompt, signal, reasoningEffort) {
     error.data = response.data;
     throw error;
   }
-  return response.data?.data || {};
+  const result = response.data?.data || {};
+  const size =
+    String(result.text || "").length + String(result.reasoning || "").length;
+  if (size > MAX_RESPONSE_CHARS) {
+    const error = new Error(
+      `OpenCode response exceeded the ${MAX_RESPONSE_CHARS}-character safety limit`,
+    );
+    error.code = "response_too_large";
+    throw error;
+  }
+  return result;
 }
 
 /**
@@ -1562,6 +1819,29 @@ async function handleChat(request, response, body) {
     );
   }
 
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return sendJson(
+      response,
+      400,
+      openaiError(
+        "The request body must be a JSON object.",
+        "invalid_request_body",
+        "invalid_request_error",
+      ),
+    );
+  }
+  if (exceedsNestingLimit(body)) {
+    return sendJson(
+      response,
+      400,
+      openaiError(
+        `The request body is nested too deeply (limit ${MAX_BODY_DEPTH} levels).`,
+        "request_too_deep",
+        "invalid_request_error",
+      ),
+    );
+  }
+
   const requestId = "chatcmpl-" + randomUUID().replace(/-/g, "").slice(0, 24);
   const startedAt = Date.now();
   const parsedModel = parseModelField(body.model);
@@ -1879,6 +2159,9 @@ async function handleChat(request, response, body) {
     : null;
   const generationOptions = {
     onReasoningDelta: reasoningStream,
+    waitForDrain: streamWriter
+      ? () => streamWriter.waitForDrain()
+      : undefined,
   };
   if (envelopeParser) {
     generationOptions.onTextDelta = (delta) => envelopeParser.push(delta);
@@ -1963,10 +2246,29 @@ async function handleChat(request, response, body) {
     }
 
     let text = String(result.text || "");
+    const checkResultSize = () => {
+      const size =
+        String(result.text || "").length + String(result.reasoning || "").length;
+      if (size > MAX_RESPONSE_CHARS) {
+        const error = new Error(
+          `OpenCode response exceeded the ${MAX_RESPONSE_CHARS}-character safety limit`,
+        );
+        error.code = "response_too_large";
+        error.outputStarted = Boolean(streamWriter?.isStarted());
+        throw error;
+      }
+    };
+    checkResultSize();
+    // A truncated protocol envelope is rejected by parseModelOutput as empty.
+    // Treat it like an empty answer so the one bounded retry runs instead of
+    // returning a 502 on the first malformed upstream response.
+    let parsed = text.trim()
+      ? parseModelOutput(text, availableToolNames)
+      : { type: "empty", text: "" };
     // A streaming response that already emitted reasoning cannot restart in a
     // fresh session without duplicating that reasoning in the client's stream.
-    if (!text.trim() && RETRY_EMPTY && !streamWriter?.isStarted()) {
-      log("WARN", `request ${requestId} empty response; retrying once with a protocol reminder`);
+    if (parsed.type === "empty" && RETRY_EMPTY && !streamWriter?.isStarted()) {
+      log("WARN", `request ${requestId} empty or truncated response; retrying once with a protocol reminder`);
       const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Do not emit XML, DSML, <｜DSML｜ ...>, <tool_call>, or any other tool-call markup. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
       // session.prompt records the first user message in history. Start the
       // retry in a fresh session so the model does not see the empty attempt.
@@ -1987,6 +2289,10 @@ async function handleChat(request, response, body) {
       result = generation.result;
       sessionId = generation.sessionId;
       text = String(result.text || "");
+      checkResultSize();
+      parsed = text.trim()
+        ? parseModelOutput(text, availableToolNames)
+        : { type: "empty", text: "" };
     }
 
     const usage = toOpenAIUsage(result.tokens);
@@ -1997,7 +2303,6 @@ async function handleChat(request, response, body) {
         `request ${requestId} incremental parser saw conflicting response types; final parser remains authoritative`,
       );
     }
-    let parsed = parseModelOutput(text, availableToolNames);
     if (parsed.type === "final") {
       parsed = { ...parsed, text: applyStopSequence(parsed.text, stop) };
     }
@@ -2026,14 +2331,14 @@ async function handleChat(request, response, body) {
         "server_error",
       );
       if (streamWriter?.isStarted()) {
-        streamWriter.fail(error.error);
+        await streamWriter.fail(error.error);
         return;
       }
       return sendJson(response, 502, error);
     }
 
     if (streamWriter) {
-      streamWriter.finish(parsed, usage, result.reasoning || "");
+      await streamWriter.finish(parsed, usage, result.reasoning || "");
     } else {
       writeCompletion(response, requestId, modelId, parsed, usage, result.reasoning || "");
     }
@@ -2084,12 +2389,19 @@ async function handleChat(request, response, body) {
         "rate_limit_exceeded",
         "rate_limit_error",
       );
+    } else if (error.code === "response_too_large" || error.code === "event_frame_too_large") {
+      status = 502;
+      payload = openaiError(
+        message,
+        error.code,
+        "server_error",
+      );
     }
 
     // Once reasoning has been emitted the status line and headers are gone.
     // Terminate the SSE stream with an error frame instead of corrupt JSON.
     if (streamWriter?.isStarted() || response.headersSent) {
-      if (streamWriter) streamWriter.fail(payload.error);
+      if (streamWriter?.isStarted()) await streamWriter.fail(payload.error);
       else if (!response.writableEnded) response.end();
       return;
     }
@@ -2203,6 +2515,7 @@ async function handleHealth(response) {
   } catch {
     // Keep health green for the bridge process itself; expose OpenCode state.
   }
+  const memory = process.memoryUsage();
   sendJson(response, 200, {
     ok: true,
     bridge: "opencode-free",
@@ -2216,6 +2529,18 @@ async function handleHealth(response) {
       complete: startupComplete,
       state: startupState,
     },
+    sessions: ownedSessions.size,
+    uptimeSeconds: Math.floor(process.uptime()),
+    memory: {
+      rssBytes: memory.rss,
+      heapUsedBytes: memory.heapUsed,
+    },
+    limits: {
+      maxResponseChars: MAX_RESPONSE_CHARS,
+      maxEventFrameChars: MAX_EVENT_FRAME_CHARS,
+      maxBodyBytes: MAX_BODY_BYTES,
+      maxBodyDepth: MAX_BODY_DEPTH,
+    },
     authRequired: Boolean(API_KEY),
     rateLimit: {
       egressProxy: EGRESS_PROXY || null,
@@ -2224,8 +2549,26 @@ async function handleHealth(response) {
   });
 }
 
+function methodNotAllowed(response, allowed) {
+  return sendJson(
+    response,
+    405,
+    openaiError(
+      `Method not allowed. Use ${allowed}.`,
+      "method_not_allowed",
+      "invalid_request_error",
+    ),
+    { allow: allowed },
+  );
+}
+
 const server = http.createServer(async (request, response) => {
   setCors(response);
+  // A client reset can emit 'error' on the response after writeHead. Without a
+  // listener Node treats it as an uncaught exception and exits the bridge.
+  response.on("error", (error) => {
+    log("WARN", `response error: ${error.message}`);
+  });
   if (request.method === "OPTIONS") {
     response.writeHead(204);
     response.end();
@@ -2234,36 +2577,79 @@ const server = http.createServer(async (request, response) => {
 
   if (!requireApiKey(request, response)) return;
 
-  const url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
+  let url;
+  try {
+    url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
+  } catch {
+    return sendJson(
+      response,
+      400,
+      openaiError("Malformed request URL.", "invalid_url", "invalid_request_error"),
+    );
+  }
 
   try {
-    if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
+    if (url.pathname === "/health" || url.pathname === "/") {
+      if (request.method !== "GET") return methodNotAllowed(response, "GET");
       return await handleHealth(response);
     }
-    if (request.method === "GET" && (url.pathname === "/v1/models" || url.pathname === "/models")) {
+    if (url.pathname === "/v1/models" || url.pathname === "/models") {
+      if (request.method !== "GET") return methodNotAllowed(response, "GET");
       return await handleModels(response);
     }
-    if (request.method === "GET" && (url.pathname === "/v1/props" || url.pathname === "/props")) {
+    if (url.pathname === "/v1/props" || url.pathname === "/props") {
+      if (request.method !== "GET") return methodNotAllowed(response, "GET");
       return await handleProps(response, url);
     }
     const modelMatch = /^\/(?:v1\/)?models\/(.+)$/.exec(url.pathname);
-    if (request.method === "GET" && modelMatch) {
-      return await handleModel(response, decodeURIComponent(modelMatch[1]));
+    if (modelMatch) {
+      if (request.method !== "GET") return methodNotAllowed(response, "GET");
+      let modelId;
+      try {
+        modelId = decodeURIComponent(modelMatch[1]);
+      } catch {
+        return sendJson(
+          response,
+          400,
+          openaiError("Malformed model ID.", "invalid_model_id", "invalid_request_error"),
+        );
+      }
+      return await handleModel(response, modelId);
     }
     if (
-      request.method === "POST" &&
-      (url.pathname === "/v1/chat/completions" || url.pathname === "/chat/completions")
+      url.pathname === "/v1/chat/completions" ||
+      url.pathname === "/chat/completions"
     ) {
+      if (request.method !== "POST") return methodNotAllowed(response, "POST");
       const body = await readBody(request);
       return await handleChat(request, response, body);
     }
-    sendJson(response, 404, openaiError(`No route for ${request.method} ${url.pathname}`, "not_found"));
+    return sendJson(
+      response,
+      404,
+      openaiError(`No route for ${request.method} ${url.pathname}`, "not_found"),
+    );
   } catch (error) {
-    log("ERROR", `unhandled ${request.method} ${url.pathname}: ${error.message}`);
+    const status =
+      Number.isInteger(error.status) && error.status >= 400 && error.status <= 599
+        ? error.status
+        : 500;
+    const code = error.code || (status === 413 ? "request_too_large" : "internal_error");
+    const headers =
+      status === 413 && !response.headersSent ? { connection: "close" } : {};
+    log(
+      status >= 500 ? "ERROR" : "WARN",
+      `unhandled ${request.method} ${url.pathname}: ${error.message}`,
+    );
     if (!response.headersSent) {
-      sendJson(response, 500, openaiError(error.message || String(error), "internal_error"));
+      sendJson(
+        response,
+        status,
+        openaiError(error.message || String(error), code),
+        headers,
+      );
     } else {
-      response.end();
+      if (!response.writableEnded) response.end();
     }
   }
 });

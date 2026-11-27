@@ -17,6 +17,7 @@ REMOTE_PORT="${OPENCODE_FREE_SRVUS_REMOTE_PORT:-1}"
 SSH_KEY="${OPENCODE_FREE_SSH_KEY:-$HOME/.ssh/id_ed25519}"
 TUNNEL_LOG="${OPENCODE_FREE_SRVUS_LOG:-$AGENT_DIR/srv.us-tunnel.log}"
 URL_FILE="$AGENT_DIR/srv.us-url"
+RECONNECT_SECONDS="${OPENCODE_FREE_SRVUS_RECONNECT_SECONDS:-5}"
 
 mkdir -p "$AGENT_DIR" "$(dirname "$SSH_KEY")"
 touch "$TUNNEL_LOG"
@@ -30,7 +31,11 @@ cleanup() {
   trap - TERM INT
   if [ -n "$CHILD" ] && kill -0 "$CHILD" 2>/dev/null; then
     kill "$CHILD" 2>/dev/null || true
+    # Do not let a wedged ssh process block shutdown forever.
+    ( sleep 5; kill -9 "$CHILD" 2>/dev/null || true ) &
+    KILLER=$!
     wait "$CHILD" 2>/dev/null || true
+    kill "$KILLER" 2>/dev/null || true
   fi
   log "supervisor stopped"
   exit 0
@@ -79,6 +84,6 @@ while true; do
   wait "$CHILD"
   STATUS=$?
   CHILD=""
-  log "ssh exited with status $STATUS; reconnecting in 5s"
-  sleep 5
+  log "ssh exited with status $STATUS; reconnecting in ${RECONNECT_SECONDS}s"
+  sleep "$RECONNECT_SECONDS"
 done

@@ -962,6 +962,20 @@ test("parseModelOutput repairs trailing commas without corrupting strings", () =
   );
 });
 
+test("parseModelOutput rejects truncated protocol envelopes without leaking nested data", () => {
+  assert.deepEqual(parseModelOutput('{"type":"final","text":"PARTIAL'), {
+    type: "empty",
+    text: "",
+  });
+  assert.deepEqual(
+    parseModelOutput(
+      '{"type":"tool_call","name":"bash","arguments":{"nested":{"text":"SECRET_ARG"}}',
+      new Set(["bash"]),
+    ),
+    { type: "empty", text: "" },
+  );
+});
+
 test("parseModelOutput accepts single, multiple, and bare tool calls", () => {
   const available = new Set(["read", "bash", "ls", "find"]);
 
