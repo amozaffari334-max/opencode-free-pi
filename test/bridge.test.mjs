@@ -260,3 +260,158 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
     fs.rmSync(temporary, { recursive: true, force: true });
   }
 });
+
+test("a standard reasoning_effort clamps to the nearest live variant", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-clamp-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+  const sessionCreates = [];
+  const generates = [];
+
+  fs.mkdirSync(agentDir, { recursive: true });
+
+  const catalog = [
+    {
+      providerID: "opencode",
+      modelID: "mock-reasoner-free",
+      name: "Mock Reasoner",
+      cost: [],
+      limit: { context: 200000, output: 32000 },
+      variants: [
+        { id: "low", settings: { reasoningEffort: "low" } },
+        { id: "high", settings: { reasoningEffort: "high" } },
+        { id: "max", settings: { reasoningEffort: "max" } },
+      ],
+    },
+  ];
+  const mock = http.createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    request.on("end", () => {
+      const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/api/info") {
+        return json(response, 200, { data: { ok: true } });
+      }
+      if (url.pathname === "/api/model") {
+        return json(response, 200, { data: catalog });
+      }
+      if (url.pathname === "/api/session" && request.method === "POST") {
+        sessionCreates.push(JSON.parse(raw || "{}"));
+        return json(response, 200, { data: { id: "session-clamp" } });
+      }
+      const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+      if (sessionMatch && request.method === "DELETE") {
+        return json(response, 200, { data: {} });
+      }
+      const generateMatch = /^\/api\/session\/([^/]+)\/generate$/.exec(url.pathname);
+      if (generateMatch && request.method === "POST") {
+        generates.push(JSON.parse(raw || "{}"));
+        return json(response, 200, {
+          data: {
+            text: '{"type":"final","text":"CLAMPED_OK"}',
+            tokens: { input: 10, output: 3 },
+          },
+        });
+      }
+      return json(response, 404, { message: `no route ${request.method} ${url.pathname}` });
+    });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_ROTATE_ON_429: "0",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await waitForBridge(bridgePort, key);
+
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-reasoner-free",
+        messages: [{ role: "user", content: "Say CLAMPED_OK" }],
+        reasoning_effort: "medium",
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200, JSON.stringify(body));
+    assert.equal(body.choices[0].message.content, "CLAMPED_OK");
+    assert.equal(sessionCreates.length, 1);
+    assert.equal(sessionCreates[0].model.variant, "high");
+    assert.equal(generates.length, 1);
+    assert.equal(generates[0].reasoning_effort, "high");
+
+    const unknown = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-reasoner-free",
+        messages: [{ role: "user", content: "Say CLAMPED_OK" }],
+        reasoning_effort: "bogus",
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(unknown.status, 400);
+    const unknownBody = await unknown.json();
+    assert.equal(unknownBody.error.code, "unsupported_thinking_level");
+    assert.equal(sessionCreates.length, 1);
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});

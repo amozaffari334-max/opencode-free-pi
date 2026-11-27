@@ -292,14 +292,22 @@ Examples from a live catalog (your catalog may differ):
 | `iceman-free` | none | `off` |
 
 `off` omits reasoning controls unless the model has an explicit `none`/`off`
-variant. Unsupported levels are marked `null` in Pi's `thinkingLevelMap`, so Pi
-clamps them to the nearest available level before sending a request.
+variant. Unsupported levels are marked `null` in Pi's `thinkingLevelMap`, so the
+local extension clamps them to the nearest available level before sending a
+request.
 
-If a direct OpenAI-compatible client asks for a level the model does not
-advertise, the bridge returns HTTP 400 with the available variants instead of
-guessing. Pi never hits this path because it clamps first. If OpenCode rejects a
-variant that the catalog advertised, the bridge logs a warning and retries once
-without reasoning controls.
+Direct OpenAI-compatible clients do not need to know a model's variant map. If
+a standard `reasoning_effort` value is not advertised, the bridge clamps it the
+same way Pi does: the next higher level wins, then the next lower level. For
+example, `medium` on DeepSeek (`low`, `high`, `max`) becomes `high`; `minimal`
+becomes `low`; `xhigh` becomes `max`. If the model advertises no variants, the
+request is honored with reasoning controls omitted. This is what lets an
+external Pi `models.json` connect to the public URL without a
+`thinkingLevelMap`.
+
+Unknown level names still return `400 unsupported_thinking_level` so typos are
+reported. If OpenCode rejects a variant that the catalog advertised, the bridge
+logs a warning and retries once without reasoning controls.
 
 ## Free-tier limits
 
@@ -725,6 +733,17 @@ contents. It also confirms Pi's live model list and context/output limits match
 Set `OPENCODE_FREE_TEST_MODEL` to test a specific model; otherwise it uses
 `deepseek-v4.1-flash-free` when the live catalog offers it.
 
+Run the same test against the public URL with an external Pi configuration:
+
+```bash
+npm run test:pi:remote
+```
+
+Remote mode creates a throwaway `models.json` with **no** `thinkingLevelMap`,
+points Pi at `~/.pi/agent/srv.us-url`, and verifies the bridge clamps Pi's
+default `medium` reasoning effort automatically. Set `OPENCODE_FREE_PI_BASE_URL`
+to override the URL.
+
 ### Remote-access notes
 
 - srv.us terminates TLS for the tunnel. It can see request headers and bodies,
@@ -907,7 +926,7 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 ## Verified tests
 
 Tool-call tests were run on 2026-11-21. Thinking-level tests were repeated on
-2026-11-22 against OpenCode 2.3.2 and Pi 1.6.0. OpenAI SDK and persistence tests
+2026-11-27 against bridge 2.5.0 and Pi 1.6.1. OpenAI SDK and persistence tests
 were run on 2026-11-27 against bridge 2.4.0.
 
 ### Live catalog and health
@@ -916,7 +935,7 @@ were run on 2026-11-27 against bridge 2.4.0.
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.4.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.5.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -932,9 +951,11 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passed 34/34, including a mock-OpenCode integration test that proves
+`npm test` passed 36/36, including a mock-OpenCode integration test that proves
 a free-tier `429` triggers one `ouc hop`, a fresh session, and a successful
-retry, then returns `429` with `Retry-After` during the rotation cooldown.
+retry, then returns `429` with `Retry-After` during the rotation cooldown. A
+second integration test proves `reasoning_effort: "medium"` is clamped to the
+live `high` variant instead of returning `400`.
 
 ### Rebuild persistence
 
@@ -985,21 +1006,32 @@ deepseek-v4.1-flash-free: off, low, high, max
 hy4-flash-free: off, high
 ```
 
-### Unsupported thinking level (direct API)
+### Clamped thinking level (direct API)
 
 ```bash
-$ curl -s -o /tmp/unsupported.json -w '%{http_code}\n' \
+$ curl -s -o /tmp/clamped.json -w '%{http_code}\n' \
     http://127.0.0.1:8787/v1/chat/completions \
     -H 'content-type: application/json' \
-    -d '{"model":"deepseek-v4.1-flash-free","messages":[{"role":"user","content":"hello"}],"reasoning_effort":"medium","stream":false}'
-400
+    -d '{"model":"deepseek-v4.1-flash-free","messages":[{"role":"user","content":"Reply with exactly CLAMPED-OK"}],"reasoning_effort":"medium","stream":false}'
+200
 
-$ cat /tmp/unsupported.json
-{"error":{"message":"Thinking level \"medium\" is not available for \"deepseek-v4.1-flash-free\". Available variants: low, high, max.","type":"invalid_request_error","param":"reasoning_effort","code":"unsupported_thinking_level"}}
+$ python3 -c 'import json; print(json.load(open("/tmp/clamped.json"))["choices"][0]["message"]["content"])'
+CLAMPED-OK
 ```
 
-Pi clamps first, so this path is only for direct OpenAI-compatible clients. The
-server-rejection retry remains as a safety net but was not needed in this run.
+Bridge log:
+
+```text
+[WARN] request ... reasoning level "medium" is not available for deepseek-v4.1-flash-free; clamping to "high"
+[INFO] request ... thinking=medium reasoning_effort=high variant=high
+```
+
+The same path was exercised with Pi 1.6.1 through the public srv.us URL and a
+generated `models.json` containing no `thinkingLevelMap`. Pi's default
+`reasoning_effort` is `medium`, and all four tools (`read`, `bash`, `write`,
+`edit`) completed successfully. The run passed 33/33 checks with
+`npm run test:pi:remote`. Unknown level names still return
+`400 unsupported_thinking_level`.
 
 ### All built-in tools
 

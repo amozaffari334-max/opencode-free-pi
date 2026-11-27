@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-11-27
+
+### Added
+
+- `npm run test:pi:remote` runs the full Pi tool-calling suite against the
+  public srv.us URL with a generated `models.json` that deliberately omits
+  `thinkingLevelMap`, proving external OpenAI-compatible clients work without
+  per-model reasoning metadata.
+- Mock-OpenCode integration coverage for clamped reasoning: a standard
+  `reasoning_effort` that the live catalog does not advertise is translated to
+  the nearest variant instead of returning `400`.
+
+### Changed
+
+- The bridge now clamps unsupported standard thinking levels the same way Pi
+  does: the next higher advertised level wins, then the next lower level. For
+  example, `medium` on a model with `low`, `high`, and `max` becomes `high`;
+  `minimal` becomes `low`; and `xhigh` becomes `max`. If a model advertises no
+  variants, the request is honored with reasoning controls omitted.
+- Unknown level names still return `400 unsupported_thinking_level`, and
+  clamped requests are logged with the requested and translated level.
+- Bridge version `2.5.0`.
+
 ## [2.4.0] - 2026-11-27
 
 ### Added

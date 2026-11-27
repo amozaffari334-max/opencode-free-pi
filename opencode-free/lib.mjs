@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.4.0";
+export const BRIDGE_VERSION = "2.5.0";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -285,6 +285,57 @@ export function resolveVariant(model, requested) {
     return { variant: undefined, effort: null };
   }
   return null;
+}
+
+/**
+ * Resolve a requested level, falling back to the nearest advertised level.
+ *
+ * Mirrors Pi's own clamp: higher levels win ties, then lower levels. This lets
+ * OpenAI clients that do not know a model's thinkingLevelMap send standard
+ * reasoning_effort values without receiving a 400. Unknown level names still
+ * return null so typos are reported. When a model advertises no variants at
+ * all, a non-off request is honored by omitting reasoning controls.
+ */
+export function resolveVariantWithFallback(model, requested) {
+  const exact = resolveVariant(model, requested);
+  if (exact) return exact;
+
+  const target = normalizeThinkingLevel(requested);
+  if (!target || !THINKING_LEVELS.includes(target)) return null;
+
+  let fallbackLevel = null;
+  const targetIndex = THINKING_LEVELS.indexOf(target);
+  for (let index = targetIndex + 1; index < THINKING_LEVELS.length; index += 1) {
+    if (variantForLevel(model, THINKING_LEVELS[index])) {
+      fallbackLevel = THINKING_LEVELS[index];
+      break;
+    }
+  }
+  if (!fallbackLevel) {
+    for (let index = targetIndex - 1; index >= 0; index -= 1) {
+      if (variantForLevel(model, THINKING_LEVELS[index])) {
+        fallbackLevel = THINKING_LEVELS[index];
+        break;
+      }
+    }
+  }
+
+  if (!fallbackLevel) {
+    return {
+      variant: undefined,
+      effort: null,
+      requested: target,
+      clamped: true,
+      fallbackLevel: null,
+    };
+  }
+
+  return {
+    ...resolveVariant(model, fallbackLevel),
+    requested: target,
+    clamped: true,
+    fallbackLevel,
+  };
 }
 
 /** Human-readable variant list for error messages. */

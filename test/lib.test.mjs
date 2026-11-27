@@ -22,6 +22,7 @@ import {
   parseModelOutput,
   resolveApiKey,
   resolveVariant,
+  resolveVariantWithFallback,
   responseFormatInstruction,
   thinkingLevelMapForModel,
   toOpenAIModel,
@@ -272,6 +273,71 @@ test("resolveVariant honors an explicit none/off variant", () => {
   const model = { variants: [{ id: "none", settings: { reasoningEffort: "none" } }] };
   assert.deepEqual(resolveVariant(model, "off"), { variant: "none", effort: "none" });
   assert.deepEqual(resolveVariant(model, "none"), { variant: "none", effort: "none" });
+});
+
+test("resolveVariantWithFallback clamps standard levels like Pi", () => {
+  const model = {
+    modelID: "deepseek-v4.1-flash-free",
+    variants: variants("low", "high", "max"),
+  };
+  assert.deepEqual(resolveVariantWithFallback(model, "medium"), {
+    variant: "high",
+    effort: "high",
+    requested: "medium",
+    clamped: true,
+    fallbackLevel: "high",
+  });
+  assert.deepEqual(resolveVariantWithFallback(model, "minimal"), {
+    variant: "low",
+    effort: "low",
+    requested: "minimal",
+    clamped: true,
+    fallbackLevel: "low",
+  });
+  assert.deepEqual(resolveVariantWithFallback(model, "xhigh"), {
+    variant: "max",
+    effort: "max",
+    requested: "xhigh",
+    clamped: true,
+    fallbackLevel: "max",
+  });
+  assert.deepEqual(resolveVariantWithFallback(model, "max"), {
+    variant: "max",
+    effort: "max",
+  });
+  assert.equal(resolveVariantWithFallback(model, "bogus"), null);
+  assert.deepEqual(resolveVariantWithFallback(model, "off"), {
+    variant: undefined,
+    effort: null,
+  });
+
+  const lowOnly = { variants: variants("low") };
+  assert.equal(resolveVariantWithFallback(lowOnly, "max").fallbackLevel, "low");
+  assert.equal(resolveVariantWithFallback(lowOnly, "high").fallbackLevel, "low");
+
+  const noVariants = { modelID: "plain-free", variants: [] };
+  assert.deepEqual(resolveVariantWithFallback(noVariants, "medium"), {
+    variant: undefined,
+    effort: null,
+    requested: "medium",
+    clamped: true,
+    fallbackLevel: null,
+  });
+  assert.deepEqual(resolveVariantWithFallback(noVariants, "off"), {
+    variant: undefined,
+    effort: null,
+  });
+
+  const explicitOff = {
+    variants: [{ id: "none", settings: { reasoningEffort: "none" } }],
+  };
+  assert.deepEqual(resolveVariantWithFallback(explicitOff, "high"), {
+    variant: "none",
+    effort: "none",
+    requested: "high",
+    clamped: true,
+    fallbackLevel: "off",
+  });
 });
 
 test("variantLabels lists variant IDs and distinct reasoning efforts", () => {

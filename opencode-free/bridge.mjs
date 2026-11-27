@@ -36,7 +36,7 @@ import {
   parseModelOutput,
   readService,
   resolveApiKey,
-  resolveVariant,
+  resolveVariantWithFallback,
   toOpenAIModel,
   toOpenAIUsage,
   variantLabels,
@@ -714,7 +714,7 @@ async function handleChat(request, response, body) {
     `request ${requestId} resolved model=${model.modelID || model.id} provider=${model.providerID} promptChars=${prompt.length} toolNames=${[...availableToolNames].join(",") || "(none)"}`,
   );
 
-  const resolution = resolveVariant(model, requestedThinking);
+  const resolution = resolveVariantWithFallback(model, requestedThinking);
   if (requestedThinking && !resolution) {
     const available = variantLabels(model);
     log(
@@ -730,6 +730,15 @@ async function handleChat(request, response, body) {
         "invalid_request_error",
         "reasoning_effort",
       ),
+    );
+  }
+  if (resolution?.clamped) {
+    const target = resolution.fallbackLevel
+      ? `"${resolution.fallbackLevel}"`
+      : "the model default";
+    log(
+      "WARN",
+      `request ${requestId} reasoning level "${requestedThinking}" is not available for ${model.modelID || model.id}; clamping to ${target}`,
     );
   }
 

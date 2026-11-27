@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 /**
- * Pi tool-calling integration test through the local OpenCode Free bridge.
+ * Pi tool-calling integration test through an OpenCode Free bridge.
  *
  * Usage:
- *   npm run test:pi
+ *   npm run test:pi            # local bridge, installed provider extension
+ *   npm run test:pi:remote     # public srv.us URL, generated models.json
  *
  * Optional:
  *   OPENCODE_FREE_LOCAL_URL     default http://127.0.0.1:8787
+ *   OPENCODE_FREE_PI_BASE_URL   use an explicit remote base URL
  *   OPENCODE_FREE_API_KEY       default read from the agent key file
  *   OPENCODE_FREE_API_KEY_FILE
  *   OPENCODE_FREE_TEST_MODEL    default deepseek-v4.1-flash-free when present
  *   OPENCODE_FREE_PI_BIN        default `pi` on PATH
+ *
+ * Remote mode creates a throwaway models.json with no thinkingLevelMap and
+ * points Pi at the bridge's OpenAI-compatible endpoint, proving the server
+ * clamps unsupported reasoning levels by itself.
  *
  * This invokes the real Pi harness and asks it to execute read, bash, write,
  * and edit through the bridge's OpenAI-compatible endpoint. It consumes a
@@ -25,12 +31,23 @@ import path from "node:path";
 const root = normalizeRoot(
   process.env.OPENCODE_FREE_LOCAL_URL || "http://127.0.0.1:8787",
 );
+const remoteRequested = process.argv.includes("--remote");
+const remoteBase = normalizeRoot(
+  process.env.OPENCODE_FREE_PI_BASE_URL ||
+    (remoteRequested
+      ? readText(path.join(os.homedir(), ".pi", "agent", "srv.us-url"))
+      : ""),
+);
+const targetRoot = remoteBase || root;
+const providerId = remoteBase ? "opencode-remote" : "opencode-free";
 const keyFile =
   process.env.OPENCODE_FREE_API_KEY_FILE ||
   path.join(os.homedir(), ".pi", "agent", "opencode-free-api-key");
 const apiKey =
   String(process.env.OPENCODE_FREE_API_KEY || "").trim() || readText(keyFile);
 const piBin = process.env.OPENCODE_FREE_PI_BIN || "pi";
+let piEnvironment = process.env;
+let piExtraArgs = [];
 
 let passed = 0;
 const failures = [];
@@ -61,12 +78,12 @@ function check(name, condition, detail = "") {
 }
 
 async function fetchModels() {
-  const response = await fetch(`${root}/v1/models`, {
+  const response = await fetch(`${targetRoot}/v1/models`, {
     headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
-    throw new Error(`GET /v1/models returned HTTP ${response.status}`);
+    throw new Error(`GET ${targetRoot}/v1/models returned HTTP ${response.status}`);
   }
   const payload = await response.json();
   return Array.isArray(payload.data) ? payload.data : [];
@@ -90,6 +107,42 @@ function selectModel(models) {
   );
 }
 
+/**
+ * Create an external Pi configuration that deliberately omits
+ * thinkingLevelMap. Pi will send standard reasoning_effort values such as
+ * "medium"; the bridge must clamp them to the live variants.
+ */
+function createRemoteAgent(models) {
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "opencode-free-pi-agent-"),
+  );
+  const config = {
+    $schema: "https://pi.dev/schemas/models.schema.json",
+    providers: {
+      [providerId]: {
+        baseUrl: `${targetRoot}/v1`,
+        api: "openai-completions",
+        apiKey,
+        models: models.map((entry) => ({
+          id: entry.id,
+          name: entry.name || entry.id,
+          reasoning: true,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: entry.context_window,
+          maxTokens: entry.max_output_tokens,
+        })),
+      },
+    },
+  };
+  fs.writeFileSync(
+    path.join(directory, "models.json"),
+    JSON.stringify(config, null, 2) + "\n",
+    { mode: 0o600 },
+  );
+  return directory;
+}
+
 function parseEvents(stdout) {
   const events = [];
   for (const line of stdout.split("\n")) {
@@ -106,12 +159,13 @@ function parseEvents(stdout) {
 
 function runPi({ modelId, cwd, tools, prompt }) {
   const args = [
+    ...piExtraArgs,
     "--no-mcp",
     "--no-skills",
     "--no-context-files",
     "--no-session",
     "--provider",
-    "opencode-free",
+    providerId,
     "--model",
     modelId,
     "--mode",
@@ -126,7 +180,7 @@ function runPi({ modelId, cwd, tools, prompt }) {
     encoding: "utf8",
     timeout: 300_000,
     maxBuffer: 64 * 1024 * 1024,
-    env: process.env,
+    env: piEnvironment,
   });
   const events = parseEvents(result.stdout || "");
   const toolEnds = events.filter((event) => event.type === "tool_execution_end");
@@ -176,11 +230,11 @@ function closeEnough(actual, expected) {
 }
 
 function piCatalogRows() {
-  const result = spawnSync(piBin, ["--list-models", "opencode-free"], {
+  const result = spawnSync(piBin, [...piExtraArgs, "--list-models", providerId], {
     encoding: "utf8",
     timeout: 60_000,
     maxBuffer: 16 * 1024 * 1024,
-    env: process.env,
+    env: piEnvironment,
   });
   if (result.error || result.status !== 0) {
     return { rows: [], error: String(result.stderr || result.error || "").trim() };
@@ -188,7 +242,7 @@ function piCatalogRows() {
   const rows = [];
   for (const line of String(result.stdout || "").split("\n")) {
     const parts = line.trim().split(/\s+/);
-    if (parts.length >= 4 && parts[0] === "opencode-free") {
+    if (parts.length >= 4 && parts[0] === providerId) {
       rows.push({
         id: parts[1],
         context: parseScale(parts[2]),
@@ -301,8 +355,14 @@ function verifyRun(name, run, expectedOutput, expectedTool, expectedFinal = expe
   }
 }
 
-if (!root) {
+if (!targetRoot) {
   console.error("error: set OPENCODE_FREE_LOCAL_URL or start the bridge first");
+  process.exit(2);
+}
+if (remoteRequested && !remoteBase) {
+  console.error(
+    "error: --remote requires OPENCODE_FREE_PI_BASE_URL or ~/.pi/agent/srv.us-url",
+  );
   process.exit(2);
 }
 if (!apiKey) {
@@ -330,6 +390,16 @@ if (!model) {
   process.exit(2);
 }
 
+let remoteAgentDirectory = "";
+if (remoteBase) {
+  remoteAgentDirectory = createRemoteAgent(models);
+  piEnvironment = {
+    ...process.env,
+    PI_CODING_AGENT_DIR: remoteAgentDirectory,
+  };
+  piExtraArgs = ["--no-extensions"];
+}
+
 const workingDirectory = fs.mkdtempSync(
   path.join(os.tmpdir(), "opencode-free-pi-tools-"),
 );
@@ -337,13 +407,18 @@ const contextFile = path.join(workingDirectory, "context.txt");
 const writeFile = path.join(workingDirectory, "pi-tool.txt");
 fs.writeFileSync(contextFile, "PI_TOOL_READ_OK\n");
 
-console.log(`Pi ${piVersion}; model ${model.id}; cwd ${workingDirectory}`);
-console.log("");
-
-verifyPiCatalog(models);
+console.log(
+  `Pi ${piVersion}; provider ${providerId}; endpoint ${targetRoot}/v1; model ${model.id}`,
+);
+console.log(
+  `cwd ${workingDirectory}${remoteAgentDirectory ? `; agent ${remoteAgentDirectory} (no thinkingLevelMap)` : ""}`,
+);
 console.log("");
 
 try {
+  verifyPiCatalog(models);
+  console.log("");
+
   const read = runPi({
     modelId: model.id,
     cwd: workingDirectory,
@@ -397,6 +472,9 @@ try {
   );
 } finally {
   fs.rmSync(workingDirectory, { recursive: true, force: true });
+  if (remoteAgentDirectory) {
+    fs.rmSync(remoteAgentDirectory, { recursive: true, force: true });
+  }
 }
 
 console.log("");
