@@ -35,7 +35,7 @@ npm run test:chaos
 ```
 
 Observed run: **102 tests, 0 failures** (`88` existing + `14` chaos),
-Node.js `v24.22.2` locally. GitHub Actions run **46045375979** on Node.js 22
+Node.js `v24.22.2` locally. GitHub Actions run **46049893779** on Node.js 22
 also passed the full check, main suite, and chaos suite.
 
 ---
@@ -223,6 +223,20 @@ watchdog or the tunnel:
 - The watchdog (PID `119551`) stayed alive and replaced the old bridge
   (PID `120330`) with PID `141152` after `SIGTERM`.
 - Loopback and public `/health` both reported `version: 2.11.1`,
+  `opencode: true`, `startup.state: ready`, and `sessions: 0`.
+- The public srv.us URL was unchanged, and `/v1/models` through the tunnel
+  returned `200`.
+- No live inference request was sent; rollout checks used `/health` and the
+  model catalog only, so the free-tier quota was not consumed.
+
+### 4.6 Live rollout verification (v2.11.2)
+
+The reasoning-only empty-response retry fix was rolled onto the live service
+without restarting the watchdog or the tunnel:
+
+- The watchdog (PID `119551`) stayed alive and replaced bridge PID `141152`
+  with PID `152828` after `SIGTERM`.
+- Loopback and public `/health` both reported `version: 2.11.2`,
   `opencode: true`, `startup.state: ready`, and `sessions: 0`.
 - The public srv.us URL was unchanged, and `/v1/models` through the tunnel
   returned `200`.
