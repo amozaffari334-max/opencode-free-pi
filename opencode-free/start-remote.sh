@@ -64,6 +64,12 @@ if [ "${OPENCODE_FREE_SKIP_BOOTSTRAP:-0}" != "1" ]; then
   fi
 fi
 
+# bootstrap.sh may have installed portable Node, OpenCode, or Pi into $HOME.
+# PATH changes made by a child process do not reach this shell, so add the
+# standard install locations explicitly before using them below.
+export PATH="$HOME/.local/node/bin:$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.pi/agent/bin:$PATH"
+hash -r
+
 # Restore secrets/config after a rebuild, then keep the checkout copy current.
 persist_init
 restore_persisted_state
