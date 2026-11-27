@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import {
   allNullThinkingLevelMap,
   availableThinkingLevels,
+  bearerToken,
   bridgeProjectConfig,
   buildPrompt,
   formatServerError,
+  isAuthorized,
   isFreeModel,
   isRateLimitError,
   isReasoningRejection,
@@ -14,6 +19,7 @@ import {
   modelVariants,
   normalizeThinkingLevel,
   parseModelOutput,
+  resolveApiKey,
   resolveVariant,
   thinkingLevelMapForModel,
   toPiModel,
@@ -90,6 +96,62 @@ test("bridgeProjectConfig disables native tool choice for every live free model"
     $schema: "https://opencode.ai/config.json",
     providers: { opencode: { body: { tool_choice: "none" } } },
   });
+});
+
+test("bearerToken reads bearer and API-key headers", () => {
+  assert.equal(bearerToken({ authorization: "Bearer secret" }), "secret");
+  assert.equal(bearerToken({ Authorization: "Bearer secret" }), "secret");
+  assert.equal(bearerToken({ authorization: "bearer   SECRET  " }), "SECRET");
+  assert.equal(bearerToken({ "x-api-key": " xyz " }), "xyz");
+  assert.equal(bearerToken({ "X-Api-Key": " xyz " }), "xyz");
+  assert.equal(bearerToken({ "api-key": "abc" }), "abc");
+  assert.equal(bearerToken({ authorization: "Basic abc" }), "");
+  assert.equal(bearerToken({}), "");
+});
+
+test("isAuthorized enforces the optional API key", () => {
+  assert.equal(isAuthorized({}, null), true);
+  assert.equal(isAuthorized({}, ""), true);
+  assert.equal(isAuthorized({}, "secret"), false);
+  assert.equal(isAuthorized({ authorization: "Bearer secret" }, "secret"), true);
+  assert.equal(isAuthorized({ authorization: "bearer secret" }, "secret"), true);
+  assert.equal(isAuthorized({ authorization: "Bearer wrong" }, "secret"), false);
+  assert.equal(isAuthorized({ "x-api-key": "secret" }, "secret"), true);
+  assert.equal(isAuthorized({ "api-key": "secret" }, "secret"), true);
+  assert.equal(isAuthorized({ authorization: "secret" }, "secret"), false);
+});
+
+test("resolveApiKey prefers the environment over the key file", (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-key-"));
+  const keyFile = path.join(directory, "opencode-free-api-key");
+  fs.writeFileSync(keyFile, "file-key\n");
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  const previousKey = process.env.OPENCODE_FREE_API_KEY;
+  const previousFile = process.env.OPENCODE_FREE_API_KEY_FILE;
+  try {
+    delete process.env.OPENCODE_FREE_API_KEY;
+    delete process.env.OPENCODE_FREE_API_KEY_FILE;
+    assert.deepEqual(resolveApiKey(directory), {
+      key: "file-key",
+      source: keyFile,
+    });
+
+    process.env.OPENCODE_FREE_API_KEY = " env-key ";
+    assert.deepEqual(resolveApiKey(directory), {
+      key: "env-key",
+      source: "OPENCODE_FREE_API_KEY",
+    });
+
+    delete process.env.OPENCODE_FREE_API_KEY;
+    fs.rmSync(keyFile);
+    assert.deepEqual(resolveApiKey(directory), { key: null, source: null });
+  } finally {
+    if (previousKey === undefined) delete process.env.OPENCODE_FREE_API_KEY;
+    else process.env.OPENCODE_FREE_API_KEY = previousKey;
+    if (previousFile === undefined) delete process.env.OPENCODE_FREE_API_KEY_FILE;
+    else process.env.OPENCODE_FREE_API_KEY_FILE = previousFile;
+  }
 });
 
 test("modelVariants keeps only entries with an ID or reasoning effort", () => {

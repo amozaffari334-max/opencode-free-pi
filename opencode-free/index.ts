@@ -20,9 +20,11 @@ import {
   BRIDGE_PORT,
   BRIDGE_VERSION,
   THINKING_LEVELS,
+  apiKeyFile,
   availableThinkingLevels,
   discoverModels,
   readService,
+  resolveApiKey,
 } from "./lib.mjs";
 
 const PROVIDER_ID = "opencode-free";
@@ -92,7 +94,7 @@ function registerProvider(pi) {
   pi.registerProvider(PROVIDER_ID, {
     name: PROVIDER_NAME,
     baseUrl: `${bridgeUrl()}/v1`,
-    apiKey: "local-bridge",
+    apiKey: resolveApiKey(AGENT_DIR).key || "local-bridge",
     api: "openai-completions",
     models: registeredModels,
   });
@@ -102,14 +104,36 @@ function bridgeUrl() {
   return `http://${BRIDGE_HOST}:${BRIDGE_PORT}`;
 }
 
+let bridgeHealthError = "";
+
+function bridgeAuthorizationHeaders() {
+  const { key } = resolveApiKey(AGENT_DIR);
+  return key ? { authorization: `Bearer ${key}` } : {};
+}
+
 async function bridgeHealth() {
+  bridgeHealthError = "";
   try {
     const response = await fetch(`${bridgeUrl()}/health`, {
+      headers: bridgeAuthorizationHeaders(),
       signal: AbortSignal.timeout(1500),
     });
-    if (!response.ok) return null;
+    if (response.status === 401) {
+      bridgeHealthError =
+        `Bridge rejected the configured API key. Set OPENCODE_FREE_API_KEY or ` +
+        `${apiKeyFile(AGENT_DIR)} consistently, then run /opencode-free restart.`;
+      return null;
+    }
+    if (!response.ok) {
+      bridgeHealthError = `Bridge health check failed (HTTP ${response.status}).`;
+      return null;
+    }
     const health = await response.json();
-    return health?.bridge === "opencode-free" ? health : null;
+    if (health?.bridge !== "opencode-free") {
+      bridgeHealthError = "The health endpoint returned an unexpected response.";
+      return null;
+    }
+    return health;
   } catch {
     return null;
   }
@@ -133,6 +157,17 @@ async function ensureBridge(ctx) {
         "warning",
       );
     }
+    if (resolveApiKey(AGENT_DIR).key && !health.authRequired) {
+      ctx.ui.notify(
+        "The running bridge has the API key gate disabled. Run /opencode-free restart to require the configured key.",
+        "warning",
+      );
+    }
+    return;
+  }
+
+  if (bridgeHealthError) {
+    ctx.ui.notify(bridgeHealthError, "error");
     return;
   }
 
@@ -220,12 +255,20 @@ function stopBridge() {
 
 async function statusText() {
   const health = await bridgeHealth();
+  const keyInfo = resolveApiKey(AGENT_DIR);
   const lines = [];
   lines.push(`Provider: ${PROVIDER_ID}`);
   lines.push(`Bridge: ${bridgeUrl()} ${health ? "UP" : "DOWN"}`);
   if (health) {
     lines.push(`Bridge version: ${health.version}`);
+    lines.push(`Bind: ${health.bind || "unknown"}`);
+    const gate = health.authRequired
+      ? `required (${keyInfo.source || "configured"})`
+      : "disabled";
+    lines.push(`API key gate: ${gate}`);
     lines.push(`OpenCode server: ${health.serviceUrl || "unknown"} ${health.opencode ? "reachable" : "UNREACHABLE"}`);
+  } else if (bridgeHealthError) {
+    lines.push(`Bridge error: ${bridgeHealthError}`);
   }
   lines.push(`Models registered: ${registeredModels.length}`);
   for (const model of registeredModels) {

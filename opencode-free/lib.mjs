@@ -7,14 +7,85 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.2.0";
-/** The bridge is loopback-only by design. */
+export const BRIDGE_VERSION = "2.3.0";
+/** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
+/** Address the bridge binds to. Override only behind a firewall or tunnel. */
+export const BRIDGE_BIND_HOST = process.env.OPENCODE_FREE_HOST || BRIDGE_HOST;
 export const BRIDGE_PORT = Number(process.env.OPENCODE_FREE_PORT || 8787);
 export const SERVICE_FILE =
   process.env.OPENCODE_SERVICE_FILE ||
   path.join(os.homedir(), ".local", "state", "opencode", "service.json");
+
+/** Default path for the optional bearer-token used by remote clients. */
+export function apiKeyFile(agentDir) {
+  const directory =
+    agentDir ||
+    process.env.PI_CODING_AGENT_DIR ||
+    path.join(os.homedir(), ".pi", "agent");
+  return (
+    process.env.OPENCODE_FREE_API_KEY_FILE ||
+    path.join(directory, "opencode-free-api-key")
+  );
+}
+
+/**
+ * Resolve the optional API key.
+ *
+ * `OPENCODE_FREE_API_KEY` wins over the key file so deployments can inject the
+ * secret without writing it to disk. A missing key disables authentication.
+ */
+export function resolveApiKey(agentDir) {
+  const fromEnvironment = String(process.env.OPENCODE_FREE_API_KEY || "").trim();
+  if (fromEnvironment) {
+    return { key: fromEnvironment, source: "OPENCODE_FREE_API_KEY" };
+  }
+
+  const file = apiKeyFile(agentDir);
+  try {
+    const key = fs.readFileSync(file, "utf8").trim();
+    if (key) return { key, source: file };
+  } catch {
+    // No key file: authentication is optional and stays disabled.
+  }
+  return { key: null, source: null };
+}
+
+function headerValue(headers, name) {
+  if (!headers) return "";
+  const wanted = String(name).toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== wanted) continue;
+    const raw = Array.isArray(value) ? value[0] : value;
+    return typeof raw === "string" ? raw.trim() : "";
+  }
+  return "";
+}
+
+function constantTimeEqual(left, right) {
+  const a = Buffer.from(String(left), "utf8");
+  const b = Buffer.from(String(right), "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Extract a bearer token from request headers. */
+export function bearerToken(headers) {
+  const authorization = headerValue(headers, "authorization");
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  if (match) return match[1].trim();
+  return headerValue(headers, "x-api-key") || headerValue(headers, "api-key");
+}
+
+/**
+ * True when the request may proceed. An empty expected key disables the gate.
+ */
+export function isAuthorized(headers, expectedKey) {
+  if (!expectedKey) return true;
+  const provided = bearerToken(headers);
+  return Boolean(provided) && constantTimeEqual(provided, expectedKey);
+}
 
 /** Read and validate the local OpenCode service descriptor. */
 export function readService() {

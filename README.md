@@ -28,6 +28,7 @@ No separate API keys, no new accounts, no npm packages, no hard-coded model list
 - [Tools](#tools)
 - [Commands](#commands)
 - [Configuration](#configuration)
+- [Remote access](#remote-access)
 - [Troubleshooting](#troubleshooting)
 - [Security](#security)
 - [Limitations](#limitations)
@@ -67,8 +68,9 @@ OpenCode never executes a tool for Pi. `session.generate` is inference-only.
 - **All Pi tools stay in Pi.** `read`, `write`, `edit`, `bash`, `grep`, `find`,
   and `ls` are executed by Pi's tool runner.
 - **Zero runtime dependencies.** Node.js built-ins plus `fetch()` only.
-- **Loopback only.** The bridge binds to `127.0.0.1` and uses the OpenCode
-  service password internally.
+- **Loopback by default.** The bridge binds to `127.0.0.1` unless you opt into a
+  different host. An optional bearer token protects every endpoint when you
+  publish it through a Codespaces public port or another tunnel.
 - **OpenAI-compatible.** Streaming and non-streaming Chat Completions, tool
   calls, usage accounting, and proper `429` mapping.
 - **Stateless inference.** One fresh OpenCode session per Pi request, deleted
@@ -377,6 +379,9 @@ levels available for the current model, and usage.
 | Variable | Default | Meaning |
 |---|---|---|
 | `OPENCODE_FREE_PORT` | `8787` | Bridge port |
+| `OPENCODE_FREE_HOST` | `127.0.0.1` | Address the bridge binds to. Keep loopback unless a firewall or tunnel protects the port |
+| `OPENCODE_FREE_API_KEY` | unset | Optional bearer token. When set, every endpoint requires it |
+| `OPENCODE_FREE_API_KEY_FILE` | `~/.pi/agent/opencode-free-api-key` | Key file used when `OPENCODE_FREE_API_KEY` is unset |
 | `OPENCODE_FREE_TIMEOUT_MS` | `180000` | Generation timeout |
 | `OPENCODE_FREE_RETRY_EMPTY` | `1` | Retry an empty model response once (`0` disables) |
 | `OPENCODE_FREE_DEBUG` | unset | Log reasoning/variant resolution and response previews; errors always go to stderr |
@@ -385,12 +390,140 @@ levels available for the current model, and usage.
 | `OPENCODE_SERVICE_FILE` | `~/.local/state/opencode/service.json` | Service descriptor |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi agent directory |
 
-The bridge binds to loopback only. It has no authentication of its own; it reads
-the OpenCode password from `service.json` and uses HTTP Basic auth upstream. Pi
-requires an API key string for the provider, so the extension supplies the dummy
-value `local-bridge`; it is never sent upstream. Prompts and tool results are
-never written to the log. `OPENCODE_FREE_DEBUG=1` only adds reasoning/variant
-details and response previews.
+The bridge binds to loopback by default. When `OPENCODE_FREE_API_KEY` or the key
+file is present, every endpoint, including `/health`, requires
+`Authorization: Bearer <key>` or `x-api-key: <key>`. The Pi extension reads the
+same key and sends it automatically. Without a key, authentication stays
+disabled, so do not publish the port.
+
+`OPENCODE_FREE_HOST=0.0.0.0` binds all interfaces for a tunnel or a firewalled
+host. Codespaces port forwarding does not require it; it can reach the default
+loopback listener. The bridge reads the OpenCode password from `service.json`
+and uses HTTP Basic auth upstream. Prompts and tool results are never written to
+the log. `OPENCODE_FREE_DEBUG=1` only adds reasoning/variant details and response
+previews.
+
+## Remote access
+
+The bridge already speaks OpenAI Chat Completions. You can expose it through a
+Codespaces public port and call it from any OpenAI-compatible client while the
+Codespace is running. Do not publish the port until the API key gate is enabled.
+
+### 1. Create the API key
+
+```bash
+mkdir -p ~/.pi/agent
+openssl rand -hex 32 > ~/.pi/agent/opencode-free-api-key
+chmod 600 ~/.pi/agent/opencode-free-api-key
+```
+
+The bridge and the Pi extension read the same file. Restart the bridge from
+inside Pi so both sides pick it up:
+
+```text
+/opencode-free restart
+```
+
+You can also set `OPENCODE_FREE_API_KEY` instead of using the file. The
+environment variable wins. If you set it in a shell, start Pi from that shell so
+the extension and the bridge it spawns receive the same value.
+
+Verify locally:
+
+```bash
+KEY=$(cat ~/.pi/agent/opencode-free-api-key)
+curl -s http://127.0.0.1:8787/health \
+  -H "Authorization: Bearer $KEY"
+```
+
+Without the header, `/health` now returns `401`.
+
+### 2. Publish the Codespaces port
+
+In the Codespaces **Ports** tab, set port `8787` to **Public**. Or use the CLI:
+
+```bash
+gh codespace ports visibility 8787:public -c "$CODESPACE_NAME"
+```
+
+If that reports `tunnel port ... 404 Not Found`, Codespaces has not
+registered the listener yet. Start a temporary forward from another terminal,
+then set visibility:
+
+```bash
+# Terminal 1: register the remote port (uses local port 8799)
+gh codespace ports forward 8787:8799 -c "$CODESPACE_NAME"
+
+# Terminal 2: make the now-registered port public
+gh codespace ports visibility 8787:public -c "$CODESPACE_NAME"
+```
+
+You can stop the forward after the public URL appears; the port registration
+and visibility remain.
+
+The public URL is:
+
+```text
+https://${CODESPACE_NAME}-8787.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}/v1
+```
+
+For this Codespace that is:
+
+```text
+https://upgraded-goldfish-r76gp6vqj9wpfxwp5-8787.app.github.dev/v1
+```
+
+Codespaces provides HTTPS. The bridge can keep its default `127.0.0.1` bind;
+port forwarding reaches the loopback listener.
+
+### 3. Call it from outside
+
+```bash
+export OPENCODE_FREE_URL="https://upgraded-goldfish-r76gp6vqj9wpfxwp5-8787.app.github.dev/v1"
+export OPENCODE_FREE_KEY="<the key from the file>"
+
+curl -s "$OPENCODE_FREE_URL/models" \
+  -H "Authorization: Bearer $OPENCODE_FREE_KEY"
+```
+
+Chat completion:
+
+```bash
+curl -s "$OPENCODE_FREE_URL/chat/completions" \
+  -H "Authorization: Bearer $OPENCODE_FREE_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "deepseek-v4.1-flash-free",
+    "messages": [{"role": "user", "content": "Reply with exactly: OK"}],
+    "stream": false
+  }'
+```
+
+Any OpenAI-compatible client can use the same base URL, bearer token, and a
+model ID from `/models`. Pi itself can point at the public URL through a custom
+OpenAI-compatible provider instead of the local extension.
+
+### Remote-access notes
+
+- Keep the port private until the API key file exists and the bridge has been
+  restarted. A public port without a key lets anyone use the free quota.
+- Rotate the key by replacing the file and restarting the bridge. Remove the old
+  key from every client.
+- A Codespace stops after its idle timeout, and the public URL stops working
+  until it is started again. After a restart, re-check the Ports tab and repeat
+  the temporary-forward step if the port is no longer registered.
+- All remote clients share the Codespace's egress IP and therefore the same
+  OpenCode free-tier quota.
+- If you do not want a public URL, use an SSH tunnel instead:
+
+  ```bash
+  gh codespace ssh -c upgraded-goldfish-r76gp6vqj9wpfxwp5 -- \
+    -L 8787:127.0.0.1:8787
+  ```
+
+  Then use `http://127.0.0.1:8787/v1` locally. Keep the port private.
+- For a host outside Codespaces, set `OPENCODE_FREE_HOST=0.0.0.0` only behind a
+  firewall or reverse proxy, and always set the API key.
 
 ## Troubleshooting
 
@@ -429,6 +562,23 @@ keeps happening, check that the bridge log shows an `inference project ready`
 line or a `project=` line on the session, try another live free model, and
 confirm the project directory is writable (see `OPENCODE_FREE_PROJECT_DIR`).
 
+**`401 Unauthorized`**
+
+The bridge has an API key configured but the request is missing it or using a
+different value. The Pi extension reads the key from
+`OPENCODE_FREE_API_KEY` or `~/.pi/agent/opencode-free-api-key`; the bridge reads
+the same sources at startup. Align them, then run `/opencode-free restart`.
+Remember that `/health` is protected too.
+
+**Public URL returns `404` or `502`**
+
+The Codespace may be stopped, the port may not be public yet, or Codespaces has
+not registered the forwarded port. Check the Ports tab and:
+
+```bash
+gh codespace ports -c "$CODESPACE_NAME" --json sourcePort,visibility,browseUrl
+```
+
 **Service descriptor not found**
 
 Start the server with `opencode service start` and confirm
@@ -456,10 +606,17 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 ## Security
 
-- The bridge always binds to `127.0.0.1`; the host is not configurable.
+- The bridge binds to `127.0.0.1` by default. `OPENCODE_FREE_HOST` can change
+  the bind address, but only do that behind a firewall, SSH tunnel, or reverse
+  proxy.
+- When `OPENCODE_FREE_API_KEY` or the key file is set, every endpoint, including
+  `/health`, requires a bearer token. Without a key, the bridge is unauthenticated
+  and must stay loopback-only.
 - It reads the OpenCode service password from the local service descriptor and
-  uses HTTP Basic auth upstream.
-- The Pi-facing API key is a dummy value and is never forwarded.
+  uses HTTP Basic auth upstream. The OpenCode password is never exposed to
+  clients.
+- The Pi-facing API key is sent to the local bridge only; the bridge does not
+  forward it to OpenCode.
 - Prompts, tool arguments, and tool results are not logged. Debug mode adds
   response previews and reasoning/variant details, not full transcripts.
 - OpenCode sessions are ephemeral and deleted after each request.
@@ -491,8 +648,13 @@ Tool-call tests were run on 2026-11-21. Thinking-level tests were repeated on
 ### Live catalog and health
 
 ```bash
-$ curl -s http://127.0.0.1:8787/health
-{"ok":true,"bridge":"opencode-free","version":"2.2.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374",...}
+$ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
+$ curl -s http://127.0.0.1:8787/health \
+    -H "Authorization: Bearer $KEY"
+{"ok":true,"bridge":"opencode-free","version":"2.3.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,...}
+
+$ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
+401
 
 $ pi --list-models | grep opencode-free | wc -l
 11

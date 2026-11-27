@@ -16,7 +16,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import {
-  BRIDGE_HOST,
+  BRIDGE_BIND_HOST,
   BRIDGE_PORT,
   BRIDGE_VERSION,
   bridgeProjectConfig,
@@ -24,6 +24,7 @@ import {
   discoverModels,
   fetchModels,
   formatServerError,
+  isAuthorized,
   isFreeModel,
   isRateLimitError,
   isReasoningRejection,
@@ -32,6 +33,7 @@ import {
   opencodeFetch,
   parseModelOutput,
   readService,
+  resolveApiKey,
   resolveVariant,
   toOpenAIUsage,
   variantLabels,
@@ -46,6 +48,10 @@ const PID_FILE = path.join(AGENT_DIR, "opencode-free-bridge.pid");
 const PROJECT_DIR =
   process.env.OPENCODE_FREE_PROJECT_DIR ||
   path.join(AGENT_DIR, "opencode-free-project");
+const AUTH = resolveApiKey(AGENT_DIR);
+const API_KEY = AUTH.key;
+const LOOPBACK_BINDS = new Set(["127.0.0.1", "localhost", "::1"]);
+const LOOPBACK_ONLY = LOOPBACK_BINDS.has(BRIDGE_BIND_HOST);
 const DEBUG = process.env.OPENCODE_FREE_DEBUG === "1";
 const GENERATE_TIMEOUT_MS = Number(process.env.OPENCODE_FREE_TIMEOUT_MS || 180000);
 const RETRY_EMPTY = process.env.OPENCODE_FREE_RETRY_EMPTY !== "0";
@@ -81,6 +87,25 @@ function sendJson(response, status, payload) {
     "cache-control": "no-store",
   });
   response.end(body);
+}
+
+function requireApiKey(request, response) {
+  if (isAuthorized(request.headers, API_KEY)) return true;
+  const body = JSON.stringify(
+    openaiError(
+      "Missing or invalid API key. Send: Authorization: Bearer <OPENCODE_FREE_API_KEY>.",
+      "invalid_api_key",
+      "authentication_error",
+    ),
+  );
+  response.writeHead(401, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+    "www-authenticate": 'Bearer realm="opencode-free"',
+  });
+  response.end(body);
+  return false;
 }
 
 function readBody(request, limit = 25 * 1024 * 1024) {
@@ -706,6 +731,8 @@ async function handleHealth(response) {
     opencode,
     serviceUrl,
     logFile: LOG_FILE,
+    bind: `${BRIDGE_BIND_HOST}:${BRIDGE_PORT}`,
+    authRequired: Boolean(API_KEY),
   });
 }
 
@@ -716,6 +743,8 @@ const server = http.createServer(async (request, response) => {
     response.end();
     return;
   }
+
+  if (!requireApiKey(request, response)) return;
 
   const url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
 
@@ -771,17 +800,31 @@ process.on("unhandledRejection", (error) => {
   log("ERROR", `unhandledRejection: ${error?.stack || error}`);
 });
 
-server.listen(BRIDGE_PORT, BRIDGE_HOST, () => {
+server.listen(BRIDGE_PORT, BRIDGE_BIND_HOST, () => {
   try {
     fs.mkdirSync(path.dirname(PID_FILE), { recursive: true });
     fs.writeFileSync(PID_FILE, String(process.pid));
   } catch {
     // Ignore.
   }
-  log("INFO", `OpenCode Free bridge ${BRIDGE_VERSION} listening on http://${BRIDGE_HOST}:${BRIDGE_PORT}`);
+  log(
+    "INFO",
+    `OpenCode Free bridge ${BRIDGE_VERSION} listening on http://${BRIDGE_BIND_HOST}:${BRIDGE_PORT}`,
+  );
+  if (API_KEY) {
+    log("INFO", `API key gate enabled (source: ${AUTH.source})`);
+  } else {
+    log("INFO", "API key gate disabled (no OPENCODE_FREE_API_KEY or key file)");
+    if (!LOOPBACK_ONLY) {
+      log(
+        "ERROR",
+        `Bridge is bound to ${BRIDGE_BIND_HOST} without an API key. Anyone who can reach this port can use the free models.`,
+      );
+    }
+  }
   if (DEBUG) {
     process.stderr.write(
-      `OpenCode Free bridge listening on http://${BRIDGE_HOST}:${BRIDGE_PORT}\n`,
+      `OpenCode Free bridge listening on http://${BRIDGE_BIND_HOST}:${BRIDGE_PORT}${API_KEY ? " (API key required)" : ""}\n`,
     );
   }
 });

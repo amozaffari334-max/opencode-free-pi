@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-11-27
+
+### Added
+
+- Optional bearer-token authentication. Set `OPENCODE_FREE_API_KEY` or create
+  `~/.pi/agent/opencode-free-api-key` and every endpoint, including `/health`,
+  requires `Authorization: Bearer <key>` or `x-api-key: <key>`.
+- `OPENCODE_FREE_HOST` to change the bind address. The default remains
+  `127.0.0.1`.
+- Remote-access documentation for Codespaces public ports, SSH tunnels, and
+  OpenAI-compatible clients.
+
+### Changed
+
+- The Pi extension reads the same API key as the bridge and reports whether the
+  running bridge has authentication enabled.
+- The bridge warns at startup when it binds to a non-loopback address without an
+  API key.
+- `/health` reports the bind address and whether authentication is required.
+- Bridge version `2.3.0`.
+
 ## [2.2.0] - 2026-11-23
 
 ### Fixed
