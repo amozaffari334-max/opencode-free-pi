@@ -1,0 +1,213 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const repoDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const bridgeFile = path.join(repoDir, "opencode-free", "bridge.mjs");
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server.address().port));
+  });
+}
+
+async function freePort() {
+  const server = http.createServer();
+  const port = await listen(server);
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+function json(response, status, body) {
+  const text = JSON.stringify(body);
+  response.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(text),
+  });
+  response.end(text);
+}
+
+async function waitForBridge(port, key) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/health`, {
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(500),
+      });
+      if (response.ok) return await response.json();
+    } catch {
+      // The bridge is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("bridge did not become healthy");
+}
+
+test("a free-tier 429 rotates egress and retries in a fresh session", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-bridge-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const rotationLog = path.join(temporary, "rotation.log");
+  const fakeOuc = path.join(temporary, "ouc");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+
+  fs.mkdirSync(agentDir, { recursive: true });
+  fs.writeFileSync(
+    fakeOuc,
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(rotationLog)}\nexit 0\n`,
+    { mode: 0o755 },
+  );
+
+  const created = [];
+  const deleted = [];
+  const generated = [];
+  const mock = http.createServer((request, response) => {
+    request.resume();
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname === "/api/info") {
+      return json(response, 200, { data: { ok: true } });
+    }
+    if (url.pathname === "/api/model") {
+      return json(response, 200, {
+        data: [
+          {
+            providerID: "opencode",
+            modelID: "mock-free",
+            name: "Mock Free",
+            cost: [],
+            limit: { context: 4096, output: 1024 },
+            variants: [],
+          },
+        ],
+      });
+    }
+    if (url.pathname === "/api/session" && request.method === "POST") {
+      const id = `session-${created.length + 1}`;
+      created.push(id);
+      return json(response, 200, { data: { id } });
+    }
+    const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+    if (sessionMatch && request.method === "DELETE") {
+      deleted.push(sessionMatch[1]);
+      return json(response, 200, { data: {} });
+    }
+    const generateMatch = /^\/api\/session\/([^/]+)\/generate$/.exec(url.pathname);
+    if (generateMatch && request.method === "POST") {
+      const id = generateMatch[1];
+      generated.push(id);
+      if (id === "session-1" || id === "session-3") {
+        return json(response, 429, { message: "Free usage limit reached" });
+      }
+      return json(response, 200, {
+        data: {
+          text: '{"type":"final","text":"ROTATED_OK"}',
+          tokens: { input: 10, output: 3 },
+        },
+      });
+    }
+    json(response, 404, { message: `no route ${request.method} ${url.pathname}` });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_OUC_BIN: fakeOuc,
+      OPENCODE_FREE_ROTATE_ON_429: "1",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    const health = await waitForBridge(bridgePort, key);
+    assert.equal(health.rateLimit.rotateOn429, true);
+
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "Say ROTATED_OK" }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200, JSON.stringify(body));
+    assert.equal(body.choices[0].message.content, "ROTATED_OK");
+    assert.deepEqual(created, ["session-1", "session-2"]);
+    assert.deepEqual(deleted, ["session-1"]);
+    assert.deepEqual(generated, ["session-1", "session-2"]);
+    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
+
+    // The cooldown prevents a second rotation for an immediate repeat 429.
+    const limited = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "Say ROTATED_OK" }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("retry-after"), "15");
+    const limitedBody = await limited.json();
+    assert.equal(limitedBody.error.code, "rate_limit_exceeded");
+    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});

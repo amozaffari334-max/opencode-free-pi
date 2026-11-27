@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.3.0";
+export const BRIDGE_VERSION = "2.4.0";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -321,6 +321,81 @@ export function toPiModel(model) {
 }
 
 /**
+ * Convert a Pi model into the OpenAI `/v1/models` shape.
+ *
+ * The official OpenAI schema only defines id/object/created/owned_by. Clients
+ * and gateways commonly look for additional context/output aliases, so the
+ * bridge exposes the same limits under every name in widespread use.
+ */
+export function toOpenAIModel(model, created = 0) {
+  const contextWindow = Number(model.contextWindow) || 128000;
+  const maxTokens = Number(model.maxTokens) || 8192;
+  return {
+    id: model.id,
+    object: "model",
+    created,
+    owned_by: "opencode-free",
+    name: model.name || model.id,
+    context_window: contextWindow,
+    context_length: contextWindow,
+    max_context_length: contextWindow,
+    max_model_len: contextWindow,
+    max_input_tokens: contextWindow,
+    max_tokens: maxTokens,
+    max_output_tokens: maxTokens,
+    max_completion_tokens: maxTokens,
+    top_provider: {
+      context_length: contextWindow,
+      max_completion_tokens: maxTokens,
+    },
+    capabilities: {
+      tools: true,
+      input: Array.isArray(model.input) ? model.input : ["text"],
+    },
+    supports_tools: true,
+    supports_vision: false,
+  };
+}
+
+/** Apply OpenAI `stop` sequences to a final text answer. */
+export function applyStopSequence(text, stop) {
+  const value = String(text ?? "");
+  const sequences = (Array.isArray(stop) ? stop : stop === undefined || stop === null ? [] : [stop])
+    .filter((entry) => typeof entry === "string" && entry.length > 0);
+  if (sequences.length === 0) return value;
+  let cut = value.length;
+  for (const sequence of sequences) {
+    const index = value.indexOf(sequence);
+    if (index >= 0 && index < cut) cut = index;
+  }
+  return value.slice(0, cut);
+}
+
+/**
+ * Extra protocol instruction for OpenAI's `response_format` field.
+ *
+ * The bridge always returns its own JSON envelope; this tells the model that
+ * the *text inside* the final envelope must be a JSON document when a client
+ * asks for JSON mode.
+ */
+export function responseFormatInstruction(responseFormat) {
+  const type = responseFormat?.type;
+  if (type === "json_object") {
+    return "The final answer MUST be a single valid JSON object. Put that JSON object in the \"text\" field of the final envelope. Do not wrap it in markdown fences or add commentary.";
+  }
+  if (type === "json_schema") {
+    let schema = "the requested schema";
+    try {
+      schema = JSON.stringify(responseFormat.json_schema?.schema ?? {});
+    } catch {
+      // Keep the generic message if the caller sent an unserializable value.
+    }
+    return `The final answer MUST be a single valid JSON value matching this JSON Schema: ${schema}. Put that JSON value in the "text" field of the final envelope. Do not wrap it in markdown fences or add commentary.`;
+  }
+  return "";
+}
+
+/**
  * Discover free OpenCode Zen models from the live catalog.
  *
  * There is intentionally no static fallback list. The model picker must always
@@ -396,7 +471,7 @@ function parseMaybeJson(value) {
  * the model may only return one JSON object describing either a final answer
  * or a Pi tool call. Pi executes every tool.
  */
-export function buildPrompt(messages, tools) {
+export function buildPrompt(messages, tools, options = {}) {
   const systemParts = [];
   const conversation = [];
 
@@ -455,6 +530,7 @@ export function buildPrompt(messages, tools) {
   const systemText = systemParts.join("\n\n");
   const toolText = JSON.stringify(toolDefs, null, 2);
   const conversationText = JSON.stringify(conversation, null, 2);
+  const formatInstruction = responseFormatInstruction(options.responseFormat);
 
   return `STOP. Native tools are DISABLED in this environment. You are the inference backend for Pi Coding Agent. Pi is the harness: it owns the conversation, the tools, and the UI. You must not call native tools, execute commands, read files, or edit anything yourself. You only decide the next action and return it as JSON. Pi will execute any tool you request and send the result back to you.
 
@@ -471,7 +547,7 @@ ${toolText}
 <pi_conversation>
 ${conversationText}
 </pi_conversation>
-
+${formatInstruction ? `\n<pi_response_format>\n${formatInstruction}\n</pi_response_format>\n` : ""}
 <pi_response_protocol>
 Respond with exactly ONE JSON object and nothing else. Do not use markdown fences. Do not add commentary outside the JSON.
 

@@ -6,6 +6,7 @@ import path from "node:path";
 
 import {
   allNullThinkingLevelMap,
+  applyStopSequence,
   availableThinkingLevels,
   bearerToken,
   bridgeProjectConfig,
@@ -21,7 +22,9 @@ import {
   parseModelOutput,
   resolveApiKey,
   resolveVariant,
+  responseFormatInstruction,
   thinkingLevelMapForModel,
+  toOpenAIModel,
   toPiModel,
   variantForLevel,
   variantLabels,
@@ -514,5 +517,83 @@ test("isReasoningRejection recognizes rejected variants and efforts", () => {
   assert.equal(
     isReasoningRejection({ status: 404, data: { message: "Variant unavailable" } }),
     false,
+  );
+});
+
+test("toOpenAIModel exposes context and output limits under common aliases", () => {
+  const model = toOpenAIModel(
+    {
+      id: "deepseek-v4.1-flash-free",
+      name: "DeepSeek V4.1 Flash Free",
+      contextWindow: 200000,
+      maxTokens: 32000,
+      input: ["text"],
+    },
+    1795768300,
+  );
+
+  assert.equal(model.id, "deepseek-v4.1-flash-free");
+  assert.equal(model.object, "model");
+  assert.equal(model.owned_by, "opencode-free");
+  for (const field of [
+    "context_window",
+    "context_length",
+    "max_context_length",
+    "max_model_len",
+    "max_input_tokens",
+  ]) {
+    assert.equal(model[field], 200000, field);
+  }
+  for (const field of ["max_tokens", "max_output_tokens", "max_completion_tokens"]) {
+    assert.equal(model[field], 32000, field);
+  }
+  assert.deepEqual(model.top_provider, {
+    context_length: 200000,
+    max_completion_tokens: 32000,
+  });
+  assert.equal(model.supports_tools, true);
+});
+
+test("toOpenAIModel falls back to safe limits for incomplete models", () => {
+  const model = toOpenAIModel({ id: "tiny" });
+  assert.equal(model.context_window, 128000);
+  assert.equal(model.max_tokens, 8192);
+  assert.deepEqual(model.capabilities.input, ["text"]);
+});
+
+test("applyStopSequence cuts at the first matching stop sequence", () => {
+  assert.equal(applyStopSequence("BEFORE_AFTER", "_AFTER"), "BEFORE");
+  assert.equal(applyStopSequence("one\nSTOP\ntwo", ["missing", "STOP"]), "one\n");
+  assert.equal(applyStopSequence("unchanged", []), "unchanged");
+  assert.equal(applyStopSequence("unchanged", undefined), "unchanged");
+  assert.equal(applyStopSequence("only", "absent"), "only");
+});
+
+test("responseFormatInstruction describes JSON modes and ignores text", () => {
+  assert.match(
+    responseFormatInstruction({ type: "json_object" }),
+    /single valid JSON object/,
+  );
+  const schema = responseFormatInstruction({
+    type: "json_schema",
+    json_schema: { schema: { type: "object", properties: { ok: { type: "boolean" } } } },
+  });
+  assert.match(schema, /"properties":\{"ok":\{"type":"boolean"\}\}/);
+  assert.equal(responseFormatInstruction({ type: "text" }), "");
+  assert.equal(responseFormatInstruction(null), "");
+});
+
+test("buildPrompt adds a response format instruction only when requested", () => {
+  const plain = buildPrompt([{ role: "user", content: "hi" }], []);
+  assert.doesNotMatch(plain, /<pi_response_format>/);
+
+  const json = buildPrompt([{ role: "user", content: "hi" }], [], {
+    responseFormat: { type: "json_object" },
+  });
+  assert.match(json, /<pi_response_format>/);
+  assert.match(json, /MUST be a single valid JSON object/);
+  assert.ok(
+    json.indexOf("<pi_response_format>") <
+      json.indexOf('<pi_response_protocol>\nRespond with exactly ONE JSON object'),
   );
 });

@@ -13,12 +13,14 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 import {
   BRIDGE_BIND_HOST,
   BRIDGE_PORT,
   BRIDGE_VERSION,
+  applyStopSequence,
   bridgeProjectConfig,
   buildPrompt,
   discoverModels,
@@ -35,6 +37,7 @@ import {
   readService,
   resolveApiKey,
   resolveVariant,
+  toOpenAIModel,
   toOpenAIUsage,
   variantLabels,
 } from "./lib.mjs";
@@ -55,6 +58,15 @@ const LOOPBACK_ONLY = LOOPBACK_BINDS.has(BRIDGE_BIND_HOST);
 const DEBUG = process.env.OPENCODE_FREE_DEBUG === "1";
 const GENERATE_TIMEOUT_MS = Number(process.env.OPENCODE_FREE_TIMEOUT_MS || 180000);
 const RETRY_EMPTY = process.env.OPENCODE_FREE_RETRY_EMPTY !== "0";
+const EGRESS_PROXY =
+  process.env.OPENCODE_FREE_EGRESS_PROXY ||
+  process.env.HTTPS_PROXY ||
+  process.env.HTTP_PROXY ||
+  null;
+const ROTATE_ON_429 = process.env.OPENCODE_FREE_ROTATE_ON_429 !== "0";
+const OUC_BIN = process.env.OPENCODE_FREE_OUC_BIN || "ouc";
+let lastRotationAt = 0;
+let rotationPromise = null;
 
 function log(level, message) {
   const line = `${new Date().toISOString()} [${level}] ${message}\n`;
@@ -73,18 +85,94 @@ function log(level, message) {
   }
 }
 
+function runCommand(command, args, timeoutMs = 75000) {
+  return new Promise((resolve) => {
+    let output = "";
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    let child;
+    try {
+      child = spawn(command, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: process.env,
+      });
+    } catch (error) {
+      resolve({ ok: false, output: error.message });
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore.
+      }
+      finish({ ok: false, output: `${output}\nrotation timed out` });
+    }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      output += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      output += chunk.toString();
+    });
+    child.on("error", (error) => finish({ ok: false, output: error.message }));
+    child.on("close", (code) => finish({ ok: code === 0, output }));
+  });
+}
+
+/**
+ * Ask OpenCode Unlimited for a fresh WARP/Psiphon egress address.
+ *
+ * The bridge retries a rate-limited generation once after this succeeds. OUC's
+ * own supervisor also watches OpenCode's log, so this is a fast path rather
+ * than the only path. A short cooldown and a shared promise prevent a burst of
+ * 429s from triggering several rotations at once.
+ */
+async function rotateEgress() {
+  if (!ROTATE_ON_429) return false;
+  if (rotationPromise) return rotationPromise;
+  const now = Date.now();
+  if (now - lastRotationAt < 30000) return false;
+
+  rotationPromise = (async () => {
+    log("INFO", "free-tier wall detected; requesting a fresh egress address");
+    let result = await runCommand(OUC_BIN, ["hop", "--wait", "45"]);
+    if (!result.ok && /permission|not permitted|access denied/i.test(result.output)) {
+      result = await runCommand("sudo", ["-n", OUC_BIN, "hop", "--wait", "45"]);
+    }
+    lastRotationAt = Date.now();
+    if (result.ok) {
+      log("INFO", `egress rotated: ${result.output.trim().split("\n").slice(-3).join(" | ")}`);
+      return true;
+    }
+    log(
+      "WARN",
+      `egress rotation failed: ${result.output.trim().split("\n").slice(-3).join(" | ") || "no output"}`,
+    );
+    return false;
+  })().finally(() => {
+    rotationPromise = null;
+  });
+  return rotationPromise;
+}
+
 function setCors(response) {
   response.setHeader("access-control-allow-origin", "*");
   response.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
   response.setHeader("access-control-allow-headers", "content-type, authorization");
 }
 
-function sendJson(response, status, payload) {
+function sendJson(response, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(body),
     "cache-control": "no-store",
+    ...extraHeaders,
   });
   response.end(body);
 }
@@ -401,14 +489,55 @@ async function generate(service, sessionId, prompt, signal, reasoningEffort) {
   return response.data?.data || {};
 }
 
+/**
+ * Run one generation, rotating the egress address and retrying once when the
+ * free-tier wall is hit. The caller keeps the returned session ID so cleanup
+ * always targets the live session.
+ */
+async function generateWithRotation(
+  service,
+  sessionId,
+  prompt,
+  signal,
+  reasoningEffort,
+  model,
+  variant,
+  projectDirectory,
+) {
+  try {
+    return {
+      result: await generate(service, sessionId, prompt, signal, reasoningEffort),
+      sessionId,
+    };
+  } catch (error) {
+    if (!error.data || !isRateLimitError(error.data) || !(await rotateEgress())) {
+      throw error;
+    }
+
+    await deleteSession(service, sessionId);
+    const nextSessionId = await createSession(service, model, variant, projectDirectory);
+    log("INFO", `rate limit retry on fresh egress; opencodeSession=${nextSessionId}`);
+    return {
+      result: await generate(service, nextSessionId, prompt, signal, reasoningEffort),
+      sessionId: nextSessionId,
+    };
+  }
+}
+
 async function handleChat(request, response, body) {
   const requestId = "chatcmpl-" + randomUUID().replace(/-/g, "").slice(0, 24);
   const startedAt = Date.now();
   const parsedModel = parseModelField(body.model);
   const modelId = parsedModel.modelId;
   const messages = Array.isArray(body.messages) ? body.messages : [];
-  const tools = Array.isArray(body.tools) ? body.tools : [];
+  const toolChoiceNone = body.tool_choice === "none";
+  const tools = !toolChoiceNone && Array.isArray(body.tools) ? body.tools : [];
   const wantsStream = body.stream === true;
+  const responseFormat =
+    body.response_format && typeof body.response_format === "object"
+      ? body.response_format
+      : null;
+  const stop = body.stop;
   const requestedThinking =
     parsedModel.thinkingLevel ||
     normalizeThinkingLevel(body.thinking_level) ||
@@ -427,6 +556,87 @@ async function handleChat(request, response, body) {
       400,
       openaiError("Missing required field: messages", "invalid_request_error", "invalid_request_error"),
     );
+  }
+  if (body.n !== undefined && (!Number.isInteger(body.n) || body.n < 1)) {
+    return sendJson(
+      response,
+      400,
+      openaiError("n must be a positive integer", "invalid_request_error", "invalid_request_error", "n"),
+    );
+  }
+  if (body.n !== undefined && body.n > 1) {
+    return sendJson(
+      response,
+      400,
+      openaiError(
+        "This bridge supports one choice per request (n=1).",
+        "unsupported_parameter",
+        "invalid_request_error",
+        "n",
+      ),
+    );
+  }
+  for (const field of ["max_tokens", "max_completion_tokens"]) {
+    const value = body[field];
+    if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
+      return sendJson(
+        response,
+        400,
+        openaiError(
+          `${field} must be a positive integer`,
+          "invalid_request_error",
+          "invalid_request_error",
+          field,
+        ),
+      );
+    }
+  }
+  if (
+    stop !== undefined &&
+    typeof stop !== "string" &&
+    !(Array.isArray(stop) && stop.every((entry) => typeof entry === "string"))
+  ) {
+    return sendJson(
+      response,
+      400,
+      openaiError(
+        "stop must be a string or an array of strings",
+        "invalid_request_error",
+        "invalid_request_error",
+        "stop",
+      ),
+    );
+  }
+  if (responseFormat) {
+    if (!["text", "json_object", "json_schema"].includes(responseFormat.type)) {
+      return sendJson(
+        response,
+        400,
+        openaiError(
+          `Unsupported response_format.type "${responseFormat.type}"`,
+          "unsupported_parameter",
+          "invalid_request_error",
+          "response_format.type",
+        ),
+      );
+    }
+    if (
+      responseFormat.type === "json_schema" &&
+      (!responseFormat.json_schema ||
+        typeof responseFormat.json_schema !== "object" ||
+        typeof responseFormat.json_schema.schema !== "object")
+    ) {
+      return sendJson(
+        response,
+        400,
+        openaiError(
+          "response_format.json_schema.schema must be an object",
+          "invalid_request_error",
+          "invalid_request_error",
+          "response_format.json_schema",
+        ),
+      );
+    }
   }
 
   log(
@@ -498,7 +708,7 @@ async function handleChat(request, response, body) {
   const availableToolNames = new Set(
     tools.map((tool) => tool?.function?.name || tool?.name).filter(Boolean),
   );
-  const prompt = buildPrompt(messages, tools);
+  const prompt = buildPrompt(messages, tools, { responseFormat });
   log(
     "INFO",
     `request ${requestId} resolved model=${model.modelID || model.id} provider=${model.providerID} promptChars=${prompt.length} toolNames=${[...availableToolNames].join(",") || "(none)"}`,
@@ -565,13 +775,18 @@ async function handleChat(request, response, body) {
 
     let result;
     try {
-      result = await generate(
+      const generation = await generateWithRotation(
         service,
         sessionId,
         prompt,
         abortController.signal,
         reasoningEffort,
+        model,
+        variant,
+        projectDirectory,
       );
+      result = generation.result;
+      sessionId = generation.sessionId;
     } catch (error) {
       if (reasoningEffort && isReasoningRejection(error)) {
         log(
@@ -585,13 +800,18 @@ async function handleChat(request, response, body) {
         reasoningEffort = null;
         variant = undefined;
         sessionId = await createSession(service, model, undefined, projectDirectory);
-        result = await generate(
+        const generation = await generateWithRotation(
           service,
           sessionId,
           prompt,
           abortController.signal,
           null,
+          model,
+          undefined,
+          projectDirectory,
         );
+        result = generation.result;
+        sessionId = generation.sessionId;
       } else {
         throw error;
       }
@@ -601,18 +821,26 @@ async function handleChat(request, response, body) {
     if (!text.trim() && RETRY_EMPTY) {
       log("WARN", `request ${requestId} empty response; retrying once with a protocol reminder`);
       const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
-      result = await generate(
+      const generation = await generateWithRotation(
         service,
         sessionId,
         retryPrompt,
         abortController.signal,
         reasoningEffort,
+        model,
+        variant,
+        projectDirectory,
       );
+      result = generation.result;
+      sessionId = generation.sessionId;
       text = String(result.text || "");
     }
 
     const usage = toOpenAIUsage(result.tokens);
-    const parsed = parseModelOutput(text, availableToolNames);
+    let parsed = parseModelOutput(text, availableToolNames);
+    if (parsed.type === "final") {
+      parsed = { ...parsed, text: applyStopSequence(parsed.text, stop) };
+    }
     log(
       "INFO",
       `request ${requestId} response type=${parsed.type} chars=${(parsed.text || "").length} tools=${parsed.type === "tool_call" ? parsed.name : parsed.type === "tool_calls" ? parsed.calls.map((call) => call.name).join(",") : ""} durationMs=${Date.now() - startedAt}`,
@@ -662,10 +890,11 @@ async function handleChat(request, response, body) {
         response,
         429,
         openaiError(
-          `${formatServerError(error.data)} The free-tier quota is enforced by the local OpenCode server. It resets automatically; try another free model or check again later.`,
+          `${formatServerError(error.data)} The free-tier quota is enforced by the local OpenCode server. The bridge requests a fresh WARP/Psiphon egress address automatically; retry after a short delay.`,
           "rate_limit_exceeded",
           "rate_limit_error",
         ),
+        { "retry-after": "15" },
       );
     }
 
@@ -690,22 +919,41 @@ async function handleModels(response) {
     const now = Math.floor(Date.now() / 1000);
     sendJson(response, 200, {
       object: "list",
-      data: models.map((model) => ({
-        id: model.id,
-        object: "model",
-        created: now,
-        owned_by: "opencode-free",
-        name: model.name,
-        context_window: model.contextWindow,
-        max_tokens: model.maxTokens,
-        capabilities: { tools: true, input: model.input },
-      })),
+      data: models.map((model) => toOpenAIModel(model, now)),
     });
   } catch (error) {
     sendJson(
       response,
       502,
       openaiError(`Could not list models: ${error.message}`, "catalog_unavailable", "server_error"),
+    );
+  }
+}
+
+async function handleModel(response, rawId) {
+  try {
+    const { modelId } = parseModelField(rawId);
+    const models = await discoverModels();
+    const model = models.find((entry) => entry.id === modelId);
+    if (!model) {
+      return sendJson(
+        response,
+        404,
+        openaiError(
+          `Model "${modelId}" was not found in the live free catalog.`,
+          "model_not_found",
+          "invalid_request_error",
+          "model",
+        ),
+      );
+    }
+    const now = Math.floor(Date.now() / 1000);
+    sendJson(response, 200, toOpenAIModel(model, now));
+  } catch (error) {
+    sendJson(
+      response,
+      502,
+      openaiError(`Could not read model: ${error.message}`, "catalog_unavailable", "server_error"),
     );
   }
 }
@@ -733,6 +981,10 @@ async function handleHealth(response) {
     logFile: LOG_FILE,
     bind: `${BRIDGE_BIND_HOST}:${BRIDGE_PORT}`,
     authRequired: Boolean(API_KEY),
+    rateLimit: {
+      egressProxy: EGRESS_PROXY || null,
+      rotateOn429: ROTATE_ON_429,
+    },
   });
 }
 
@@ -754,6 +1006,10 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "GET" && (url.pathname === "/v1/models" || url.pathname === "/models")) {
       return await handleModels(response);
+    }
+    const modelMatch = /^\/(?:v1\/)?models\/(.+)$/.exec(url.pathname);
+    if (request.method === "GET" && modelMatch) {
+      return await handleModel(response, decodeURIComponent(modelMatch[1]));
     }
     if (
       request.method === "POST" &&

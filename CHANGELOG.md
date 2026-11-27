@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.4.0] - 2026-11-27
 
 ### Added
 
@@ -12,11 +12,47 @@ All notable changes to this project are documented here. The format follows
   `postStartCommand` runs `opencode-free/start-remote.sh`, which starts the
   OpenCode service if needed, installs or refreshes the provider, starts the
   bridge, and launches a reconnecting srv.us tunnel in the background.
+- `postCreateCommand` bootstrap (`opencode-free/bootstrap.sh`) that reinstalls
+  OpenCode and Pi when missing and restores OpenCode Unlimited (WARP/Psiphon)
+  after a container rebuild.
+- Rebuild-safe persistence in the gitignored `.opencode-free/` directory. The
+  API key, srv.us SSH key, public URL, Pi settings/auth, OpenCode config, and
+  the OUC installer/Psiphon fallback survive a container rebuild.
+- `opencode-free/startup-lib.sh` with shared persistence, proxy, and shell-hook
+  helpers.
 - `opencode-free/srvus-tunnel.sh` supervisor with keepalives and automatic
   reconnects. The public URL is written to `~/.pi/agent/srv.us-url`.
 - `npm run start-remote` for idempotent manual startup.
 - `npm run test:remote` and `test/remote-smoke.mjs` for live authentication,
   routing, streaming, catalog, and tunnel-stability checks.
+- OpenAI `/v1/models/{model}` retrieval and expanded model metadata aliases
+  (`context_length`, `max_model_len`, `max_input_tokens`, `max_output_tokens`,
+  `max_completion_tokens`, `top_provider`) so gateways and harnesses can load
+  context/output limits.
+- `response_format` JSON mode, `stop` sequence handling, and positive-integer
+  validation for `n`, `max_tokens`, and `max_completion_tokens`.
+- Bridge-triggered WARP/Psiphon rotation on a free-tier `429`, with a single
+  automatic retry on a fresh egress address.
+- `test/bridge.test.mjs` integration coverage for the rotation/retry path using
+  a mock OpenCode server and a fake `ouc` command.
+- `/health` reports the configured rotation proxy and whether bridge-triggered
+  rotation is enabled.
+
+### Changed
+
+- Codespaces startup now brings up WARP/Psiphon before OpenCode, exports the
+  rotating egress proxy to the service, and restarts OpenCode once if it was
+  started before the proxy existed.
+- The shell startup fallback now also installs the OpenCode/Pi PATH entry and
+  the OpenCode Unlimited hook.
+- Bridge version `2.4.0`.
+
+### Fixed
+
+- A container rebuild no longer changes the srv.us URL or invalidates the API
+  key because the SSH/API keys are restored from the persistent checkout
+  directory.
+
 
 ## [2.3.0] - 2026-11-27
 

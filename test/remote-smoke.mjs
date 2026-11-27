@@ -261,11 +261,17 @@ check(
   `${publicIds.length} public / ${localIds.length} local`,
 );
 check(
-  "models expose context and output limits",
+  "models expose context and output limits under common aliases",
   (publicModels.json?.data || []).every(
     (model) =>
       typeof model.context_window === "number" &&
-      typeof model.max_tokens === "number",
+      typeof model.context_length === "number" &&
+      typeof model.max_model_len === "number" &&
+      typeof model.max_input_tokens === "number" &&
+      typeof model.max_tokens === "number" &&
+      typeof model.max_output_tokens === "number" &&
+      typeof model.max_completion_tokens === "number" &&
+      typeof model.top_provider?.context_length === "number",
   ),
 );
 
@@ -275,6 +281,60 @@ const model =
   models.find((entry) => entry.capabilities?.tools) ||
   models[0];
 const modelId = model?.id;
+
+// Model retrieval.
+if (modelId) {
+  const modelNoAuth = await request(
+    publicRoot,
+    `/v1/models/${encodeURIComponent(modelId)}`,
+  );
+  check(
+    "public /v1/models/{id} rejects a missing token",
+    modelNoAuth.status === 401,
+    `HTTP ${modelNoAuth.status}`,
+  );
+
+  const modelOne = await request(
+    publicRoot,
+    `/v1/models/${encodeURIComponent(modelId)}`,
+    { auth: "valid" },
+  );
+  check(
+    "public /v1/models/{id} returns the model",
+    modelOne.status === 200 &&
+      modelOne.json?.id === modelId &&
+      modelOne.json?.max_output_tokens === model.max_output_tokens,
+    `HTTP ${modelOne.status}, id=${modelOne.json?.id || "missing"}`,
+  );
+
+  const modelMissing = await request(
+    publicRoot,
+    "/v1/models/not-a-real-model",
+    { auth: "valid" },
+  );
+  check(
+    "unknown model retrieve returns 404 model_not_found",
+    modelMissing.status === 404 &&
+      modelMissing.json?.error?.code === "model_not_found",
+    `HTTP ${modelMissing.status}`,
+  );
+}
+
+// Parameter validation does not consume quota.
+const invalidChoices = await request(publicRoot, "/v1/chat/completions", {
+  method: "POST",
+  auth: "valid",
+  body: {
+    ...chatBody(modelId, "Reply with exactly: UNREACHABLE"),
+    n: 2,
+  },
+});
+check(
+  "n greater than one returns 400 unsupported_parameter",
+  invalidChoices.status === 400 &&
+    invalidChoices.json?.error?.code === "unsupported_parameter",
+  `HTTP ${invalidChoices.status}`,
+);
 
 // Chat authentication and routing.
 const chatNoAuth = await request(publicRoot, "/v1/chat/completions", {
@@ -369,6 +429,49 @@ check(
     streamedContent.includes("STREAM_OK") &&
     events.includes("[DONE]"),
   `HTTP ${stream.status}, ${events.length} event(s), ${stream.ms}ms`,
+);
+
+// OpenAI protocol extras: JSON mode and stop sequences.
+const jsonMode = await request(publicRoot, "/v1/chat/completions", {
+  method: "POST",
+  auth: "valid",
+  body: {
+    ...chatBody(modelId, "Return a JSON object with the key ok set to true."),
+    response_format: { type: "json_object" },
+    max_tokens: 64,
+  },
+  timeout: 190_000,
+});
+const jsonContent = jsonMode.json?.choices?.[0]?.message?.content;
+let jsonParsed = null;
+try {
+  jsonParsed = JSON.parse(jsonContent);
+} catch {
+  // The check below reports the raw content.
+}
+check(
+  "response_format json_object returns parseable JSON",
+  jsonMode.status === 200 &&
+    jsonParsed?.ok === true,
+  `HTTP ${jsonMode.status}, content=${JSON.stringify(jsonContent)}`,
+);
+
+const stop = await request(publicRoot, "/v1/chat/completions", {
+  method: "POST",
+  auth: "valid",
+  body: {
+    ...chatBody(modelId, "Reply with exactly: BEFORE_AFTER"),
+    stop: ["_AFTER"],
+  },
+  timeout: 190_000,
+});
+const stopContent = stop.json?.choices?.[0]?.message?.content;
+check(
+  "stop sequences truncate the final answer",
+  stop.status === 200 &&
+    stopContent === "BEFORE" &&
+    stop.json?.choices?.[0]?.finish_reason === "stop",
+  `HTTP ${stop.status}, content=${JSON.stringify(stopContent)}`,
 );
 
 // Auth is evaluated before routing, so unknown paths do not leak their status.

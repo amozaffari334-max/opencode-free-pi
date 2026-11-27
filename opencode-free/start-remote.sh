@@ -12,10 +12,17 @@
 #   OPENCODE_FREE_API_KEY        API key override; otherwise the key file is used
 #   OPENCODE_FREE_API_KEY_FILE   default ~/.pi/agent/opencode-free-api-key
 #   OPENCODE_FREE_SSH_KEY        default ~/.ssh/id_ed25519
+#   OPENCODE_FREE_PERSIST_DIR    default <checkout>/.opencode-free
+#   OPENCODE_FREE_EGRESS_PROXY   default http://127.0.0.1:8080 when OUC is up
+#   OPENCODE_FREE_ROTATE_ON_429  set to 0 to disable bridge-triggered rotation
 #   PI_CODING_AGENT_DIR          default ~/.pi/agent
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=startup-lib.sh
+source "$SCRIPT_DIR/startup-lib.sh"
+
 AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 DEST="$AGENT_DIR/extensions/opencode-free"
 PORT="${OPENCODE_FREE_PORT:-8787}"
@@ -47,6 +54,11 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
+# Restore secrets/config after a rebuild, then keep the checkout copy current.
+persist_init
+restore_persisted_state
+persist_ouc_assets
+
 # The bridge must never be exposed without authentication. Read the configured
 # key, or generate one on the first run.
 if [ -n "${OPENCODE_FREE_API_KEY:-}" ]; then
@@ -76,9 +88,34 @@ if [ ! -f "$SSH_KEY" ]; then
 fi
 chmod 600 "$SSH_KEY" 2>/dev/null || true
 
+# Bring up WARP/Psiphon first so the OpenCode service inherits the rotating
+# egress proxy. OUC is optional: if it is not installed, remote access still
+# works directly, just without automatic IP rotation.
+OUC_READY=0
+if ensure_ouc_stack 90; then
+  OUC_READY=1
+  export_ouc_proxy
+  if command -v ouc >/dev/null 2>&1; then
+    export OPENCODE_FREE_OUC_BIN="$(command -v ouc)"
+  fi
+  log "WARP/Psiphon rotation proxy is ready at $OPENCODE_FREE_EGRESS_PROXY"
+else
+  log "warning: WARP/Psiphon proxy is not available; OpenCode will use direct egress"
+fi
+
 opencode_status() {
   local binary="$1"
   "$binary" service status 2>/dev/null | head -n 1 | grep -q '^http'
+}
+
+start_opencode() {
+  local binary="$1"
+  "$binary" service start >>"$STARTUP_LOG" 2>&1 9>&- || true
+  for _ in $(seq 1 30); do
+    opencode_status "$binary" && return 0
+    sleep 1
+  done
+  return 1
 }
 
 # OpenCode normally starts on login, but lifecycle hooks can run before it.
@@ -86,13 +123,30 @@ OPENCODE_BIN="$(command -v opencode || true)"
 if [ -z "$OPENCODE_BIN" ] && [ -x "$HOME/.opencode/bin/opencode" ]; then
   OPENCODE_BIN="$HOME/.opencode/bin/opencode"
 fi
-if [ -n "$OPENCODE_BIN" ] && ! opencode_status "$OPENCODE_BIN"; then
-  log "Starting OpenCode service"
-  "$OPENCODE_BIN" service start >>"$STARTUP_LOG" 2>&1 9>&- || true
-  for _ in $(seq 1 30); do
-    opencode_status "$OPENCODE_BIN" && break
-    sleep 1
-  done
+if [ -n "$OPENCODE_BIN" ]; then
+  if ! opencode_status "$OPENCODE_BIN"; then
+    log "Starting OpenCode service"
+    start_opencode "$OPENCODE_BIN" || log "warning: OpenCode did not become ready"
+  elif [ "$OUC_READY" -eq 1 ] && ! opencode_has_proxy; then
+    # A login-shell service may have started before the OUC proxy existed.
+    # Restart it once so free-tier requests actually use WARP/Psiphon.
+    log "Restarting OpenCode so it inherits the rotation proxy"
+    "$OPENCODE_BIN" service stop >>"$STARTUP_LOG" 2>&1 9>&- || true
+    for _ in $(seq 1 30); do
+      [ -z "$(opencode_pid)" ] && break
+      sleep 0.5
+    done
+    start_opencode "$OPENCODE_BIN" || log "warning: OpenCode did not become ready"
+    if opencode_has_proxy; then
+      log "OpenCode is using $OPENCODE_FREE_EGRESS_PROXY"
+    else
+      log "warning: OpenCode did not inherit the rotation proxy"
+    fi
+  elif [ "$OUC_READY" -eq 1 ]; then
+    log "OpenCode is already using the rotation proxy"
+  fi
+else
+  log "warning: OpenCode is not installed; run opencode-free/bootstrap.sh"
 fi
 
 # Keep the installed Pi extension in sync with this checkout. install.sh also
@@ -152,6 +206,9 @@ if ! bridge_healthy; then
 
   log "Starting bridge on $BIND:$PORT"
   OPENCODE_FREE_PORT="$PORT" OPENCODE_FREE_HOST="$BIND" \
+    OPENCODE_FREE_EGRESS_PROXY="${OPENCODE_FREE_EGRESS_PROXY:-}" \
+    OPENCODE_FREE_ROTATE_ON_429="${OPENCODE_FREE_ROTATE_ON_429:-1}" \
+    OPENCODE_FREE_OUC_BIN="${OPENCODE_FREE_OUC_BIN:-ouc}" \
     nohup node "$DEST/bridge.mjs" >>"$BRIDGE_LOG" 2>&1 </dev/null 9>&- &
   for _ in $(seq 1 50); do
     bridge_healthy && break
@@ -211,6 +268,9 @@ for _ in $(seq 1 20); do
   fi
   sleep 0.5
 done
+
+backup_persisted_state
+persist_ouc_assets
 
 log "Bridge is healthy at $LOCAL_URL (API key required)"
 if [ "$TUNNEL_RUNNING" -eq 1 ]; then

@@ -315,7 +315,17 @@ talking to the same local OpenCode server and does not need a restart.
 For automatic WARP/Psiphon rotation on Linux, see the companion project
 [opencode-unlimited](https://github.com/aminmozaffari23-cmyk/opencode-unlimited).
 It rotates the address underneath a running OpenCode server, so this provider
-follows automatically.
+follows automatically. The Codespaces bootstrap installs it with the WARP proxy
+backend and keeps its source and Psiphon fallback in the persistent checkout
+directory.
+
+When the bridge sees a free-tier `429`, it asks OpenCode Unlimited for a fresh
+egress address, then retries the request once in a new OpenCode session. The
+`/health` response reports the configured proxy and whether this fast path is
+enabled. OpenCode Unlimited's supervisor also watches OpenCode's log, so
+rotation still happens if the bridge is not the caller. Rotations are
+serialized behind a shared promise and a short cooldown so a burst of `429`s
+does not rotate several times at once.
 
 ## Tools
 
@@ -384,6 +394,10 @@ levels available for the current model, and usage.
 | `OPENCODE_FREE_API_KEY` | unset | Optional bearer token. When set, every endpoint requires it |
 | `OPENCODE_FREE_API_KEY_FILE` | `~/.pi/agent/opencode-free-api-key` | Key file used when `OPENCODE_FREE_API_KEY` is unset |
 | `OPENCODE_FREE_SSH_KEY` | `~/.ssh/id_ed25519` | SSH key used by the srv.us tunnel |
+| `OPENCODE_FREE_PERSIST_DIR` | `<checkout>/.opencode-free` | Rebuild-safe secrets, configs, and OpenCode Unlimited assets |
+| `OPENCODE_FREE_EGRESS_PROXY` | `http://127.0.0.1:8080` when OUC is running | HTTP proxy exported to OpenCode and inherited by its inference requests |
+| `OPENCODE_FREE_ROTATE_ON_429` | `1` | Rotate WARP/Psiphon egress and retry once on a free-tier `429` (`0` disables) |
+| `OPENCODE_FREE_OUC_BIN` | `ouc` | OpenCode Unlimited command used for rotation |
 | `OPENCODE_FREE_SRVUS_REMOTE_PORT` | `1` | Remote tunnel index passed to `ssh srv.us -R` |
 | `OPENCODE_FREE_TIMEOUT_MS` | `180000` | Generation timeout |
 | `OPENCODE_FREE_RETRY_EMPTY` | `1` | Retry an empty model response once (`0` disables) |
@@ -475,10 +489,18 @@ so `OPENCODE_FREE_HOST` does not need to change.
 
 #### Start everything automatically
 
-The repository includes `.devcontainer/devcontainer.json`, which runs
-`opencode-free/start-remote.sh` as its `postStartCommand`. The script is
-idempotent and safe to run repeatedly:
+The repository includes `.devcontainer/devcontainer.json`. Its
+`postCreateCommand` runs `opencode-free/bootstrap.sh` once after the container
+is created, and its `postStartCommand` runs `opencode-free/start-remote.sh` on
+every start. Both scripts are idempotent and safe to run repeatedly.
 
+`bootstrap.sh` restores the saved API key, SSH key, public URL, Pi settings, and
+OpenCode config, then installs OpenCode, Pi, and OpenCode Unlimited only when
+they are missing. `start-remote.sh`:
+
+- restores the same files and refreshes the backup
+- starts WARP/Psiphon before OpenCode, then restarts OpenCode once if it was
+  started before the rotating proxy existed
 - starts the OpenCode service if it is not already running
 - installs or updates the Pi extension only when a file changed
 - creates the API key and the srv.us SSH key if they are missing
@@ -501,10 +523,31 @@ tail -20 ~/.pi/agent/opencode-free-startup.log
 ```
 
 A Codespace created before this `.devcontainer` was added needs one rebuild to
-pick up the lifecycle hook. Run **Codespaces: Rebuild Container** from the
-Command Palette once. After that, every Codespace start runs the script without
+pick up the lifecycle hooks. Run **Codespaces: Rebuild Container** from the
+Command Palette once. After that, every Codespace start runs the scripts without
 opening a terminal or blocking it. Without a rebuild, run
 `npm run start-remote` once after each start.
+
+#### What survives a rebuild
+
+Codespaces preserves and restores `/workspaces`, including the checkout, its
+git history, and the gitignored `.opencode-free/` directory. Everything under
+the container's `$HOME` is recreated. To keep the remote endpoint stable,
+`bootstrap.sh` stores these files in `.opencode-free/` and restores them when
+missing:
+
+- `secrets/opencode-free-api-key` — the same bearer token keeps working
+- `secrets/id_ed25519{,.pub}` — the same srv.us URL after a rebuild
+- `secrets/srv.us-url` — the last assigned public URL, for reference
+- `config/pi/` — Pi `auth.json`, `settings.json`, and `models-store.json`
+- `config/opencode/opencode.json` — the OpenCode client config
+- `start-opencode-unlimited.sh` and `ouc-src/` — the rotation stack
+- `ouc-bin/psiphon-tunnel-core` — the Psiphon fallback binary
+
+Installed binaries and caches are not copied back. OpenCode, Pi, OpenCode
+Unlimited, WARP, and Psiphon are downloaded or installed again when missing.
+The persistence directory is created with mode `0700`; secret files use
+`0600`. It is already in `.gitignore`; never commit it.
 
 The bridge and tunnel both run detached under `nohup`, so the startup command
 returns immediately. PID files live next to their logs in `~/.pi/agent/`.
@@ -596,8 +639,60 @@ Any OpenAI-compatible client can use the same base URL, bearer token, and a
 model ID from `/models`. Pi itself can point at the public URL through a custom
 OpenAI-compatible provider instead of the local extension.
 
-Run the remote smoke test to verify authentication, routing, streaming, and
-tunnel stability:
+### OpenAI compatibility
+
+The bridge implements the parts of the OpenAI Chat Completions schema that
+client libraries and gateways commonly rely on:
+
+- `GET /v1/models` and `GET /v1/models/{model}`. Models returned by retrieve use
+  the same metadata as the list.
+- Context and output limits under the common aliases `context_window`,
+  `context_length`, `max_context_length`, `max_model_len`,
+  `max_input_tokens`, `max_tokens`, `max_output_tokens`,
+  `max_completion_tokens`, and `top_provider`.
+- Streaming SSE with a final `data: [DONE]`, plus usage in the last chunk when
+  `stream_options.include_usage` is `true`.
+- Tool definitions, including `tool_choice: "none"` to suppress them. Tool calls
+  are returned in the standard `tool_calls` shape.
+- `response_format` with `text`, `json_object`, and `json_schema` modes. The
+  model is instructed to put the JSON document in the `text` field of the final
+  envelope.
+- `stop` as a string or array of strings, applied to final text.
+- `max_tokens`, `max_completion_tokens`, and `n` are validated. Only `n=1` is
+  supported and other values return `400 unsupported_parameter`.
+- Rate limits return `429` with `Retry-After: 15` and OpenAI error code
+  `rate_limit_exceeded`.
+
+Unsupported OpenAI features such as images, audio, logprobs, and parallel
+choices are rejected or ignored rather than silently misbehaving. The model
+catalog is live: if an ID is not currently served by the local OpenCode server,
+retrieve and chat return `404 model_not_found`.
+
+Minimal Python client example:
+
+```python
+from pathlib import Path
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://wttganlzjjbabyj4koun3o66py.srv.us/v1",
+    api_key=Path("~/.pi/agent/opencode-free-api-key").expanduser().read_text().strip(),
+)
+
+models = client.models.list()
+print([model.id for model in models.data])
+
+stream = client.chat.completions.create(
+    model=models.data[0].id,
+    messages=[{"role": "user", "content": "Reply with exactly: SDK-OK"}],
+    stream=True,
+)
+for chunk in stream:
+    print(chunk.choices[0].delta.content or "", end="")
+```
+
+Run the remote smoke test to verify authentication, routing, streaming, model
+retrieval, protocol features, and tunnel stability:
 
 ```bash
 npm run test:remote
@@ -783,11 +878,17 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
   retry keep small free models usable, but they are not a substitute for a model
   with native tool calling.
 - The bridge is text-only. Image/audio/video input is not advertised.
+- Only one choice per request is supported. `n` values other than `1` return
+  `400 unsupported_parameter`.
+- `max_tokens` and `max_completion_tokens` are validated and reported by the
+  model catalog, but the bridge does not currently truncate the model's
+  generation at that count; the model returns a complete answer.
 
 ## Verified tests
 
 Tool-call tests were run on 2026-11-21. Thinking-level tests were repeated on
-2026-11-22 against OpenCode 2.3.2 and Pi 1.6.0.
+2026-11-22 against OpenCode 2.3.2 and Pi 1.6.0. OpenAI SDK and persistence tests
+were run on 2026-11-27 against bridge 2.4.0.
 
 ### Live catalog and health
 
@@ -795,7 +896,7 @@ Tool-call tests were run on 2026-11-21. Thinking-level tests were repeated on
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.3.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,...}
+{"ok":true,"bridge":"opencode-free","version":"2.4.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -803,6 +904,24 @@ $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 $ pi --list-models | grep opencode-free | wc -l
 11
 ```
+
+### OpenAI SDKs
+
+Both official SDKs passed through the public srv.us tunnel against bridge
+2.4.0: `openai` 3.60.0 for Python (10 checks) and `openai` 7.65.0 for Node.js
+(7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
+chat, streaming with usage, standard `tool_calls`, JSON mode, and
+`AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
+`npm test` passed 34/34, including a mock-OpenCode integration test that proves
+a free-tier `429` triggers one `ouc hop`, a fresh session, and a successful
+retry, then returns `429` with `Retry-After` during the rotation cooldown.
+
+### Rebuild persistence
+
+`bootstrap.sh --restore-only` was run with a temporary `HOME` and restored the
+same API key, SSH key, srv.us URL, Pi settings, and OpenCode config from
+`.opencode-free/`. The SSH key was then used by a reconnecting tunnel and the
+public URL remained unchanged.
 
 ### Thinking levels
 
@@ -941,16 +1060,19 @@ not set
 ├── .editorconfig
 ├── .gitignore
 ├── .devcontainer/
-│   └── devcontainer.json Codespaces lifecycle hook (postStartCommand)
+│   └── devcontainer.json Codespaces lifecycle hooks (postCreate + postStart)
 ├── opencode-free/
 │   ├── index.ts     Pi extension: live provider registration, bridge lifecycle, commands
 │   ├── bridge.mjs   Loopback OpenAI-compatible HTTP/SSE server
 │   ├── lib.mjs      Live discovery, thinking maps, prompt builder, JSON parser
 │   ├── install.sh   Installs the extension into ~/.pi/agent/extensions/opencode-free
-│   ├── start-remote.sh  Idempotent bridge + srv.us startup
+│   ├── bootstrap.sh     Rebuild-safe tool install and state restore
+│   ├── startup-lib.sh   Shared persistence, proxy, and shell-hook helpers
+│   ├── start-remote.sh  Idempotent OUC + bridge + srv.us startup
 │   └── srvus-tunnel.sh  Reconnecting srv.us tunnel supervisor
 └── test/
     ├── lib.test.mjs    Dependency-free unit tests for model filtering, thinking, and parsing
+    ├── bridge.test.mjs Mock-OpenCode integration test for 429 rotation/retry
     └── remote-smoke.mjs  Live tunnel/auth/routing smoke test (not part of npm test)
 ```
 
