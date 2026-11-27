@@ -1446,6 +1446,8 @@ test("session.prompt events expose reasoning and ignore foreign sessions", { tim
     assert.equal(body.usage.prompt_tokens, 13);
     assert.equal(body.usage.completion_tokens, 8);
     assert.equal(body.usage.total_tokens, 21);
+    assert.deepEqual(body.usage.prompt_tokens_details, { cached_tokens: 2 });
+    assert.deepEqual(body.usage.completion_tokens_details, { reasoning_tokens: 5 });
     assert.equal(created[0].permissions, undefined);
     assert.equal(created[0].title, "Pi bridge inference");
     assert.match(prompts[0].text, /hello/);
@@ -1495,13 +1497,48 @@ test("session.prompt events expose reasoning and ignore foreign sessions", { tim
         (frame) => frame.choices?.[0]?.finish_reason === "stop",
       ),
     );
+    // Usage is opt-in for streams. A plain stream must not end with an
+    // unsolicited usage frame.
+    assert.equal(frames.filter((frame) => frame.usage !== undefined).length, 0);
 
-    for (let attempt = 0; attempt < 50 && deleted.length < 2; attempt += 1) {
+    const metered = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "metered stream hello" }],
+        stream: true,
+        stream_options: { include_usage: true },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(metered.status, 200);
+    const meteredFrames = (await metered.text())
+      .split("\n\n")
+      .filter((part) => part.startsWith("data: "))
+      .map((part) => part.slice(6))
+      .filter((part) => part !== "[DONE]")
+      .map((part) => JSON.parse(part));
+    const usageFrames = meteredFrames.filter((frame) => frame.usage !== undefined);
+    assert.equal(usageFrames.length, 1);
+    assert.deepEqual(usageFrames[0].choices, []);
+    assert.equal(usageFrames[0].usage.prompt_tokens, 13);
+    assert.equal(usageFrames[0].usage.completion_tokens, 8);
+    assert.equal(usageFrames[0].usage.total_tokens, 21);
+    assert.deepEqual(usageFrames[0].usage.prompt_tokens_details, { cached_tokens: 2 });
+    assert.deepEqual(usageFrames[0].usage.completion_tokens_details, {
+      reasoning_tokens: 5,
+    });
+
+    for (let attempt = 0; attempt < 50 && deleted.length < 3; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    assert.equal(created.length, 2);
-    assert.equal(prompts.length, 2);
-    assert.equal(deleted.length, 2);
+    assert.equal(created.length, 3);
+    assert.equal(prompts.length, 3);
+    assert.equal(deleted.length, 3);
   } catch (error) {
     if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
     try {

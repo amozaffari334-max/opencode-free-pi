@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-11-27
+
+### Added
+
+- Standard `usage.completion_tokens_details.reasoning_tokens` on non-streaming
+  responses and on the final streamed usage chunk. OpenCode reports visible
+  output and reasoning separately; `completion_tokens` remains their inclusive
+  total, while the new details field exposes the reasoning subset. A provider
+  that reports no reasoning now returns `reasoning_tokens: 0` instead of
+  omitting the breakdown.
+
+### Fixed
+
+- Streaming usage is emitted only when the caller sets
+  `stream_options.include_usage: true`, matching OpenAI's contract and the
+  bridge's documented behavior. Previously every stream ended with an
+  unsolicited usage frame.
+- Bridge version `2.10.0`.
+
 ## [2.9.0] - 2026-11-27
 
 ### Added

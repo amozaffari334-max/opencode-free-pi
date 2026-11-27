@@ -38,6 +38,7 @@ import {
   thinkingLevelMapForModel,
   toOpenAIAliasModel,
   toOpenAIModel,
+  toOpenAIUsage,
   toPiModel,
   variantForLevel,
   variantLabels,
@@ -484,6 +485,38 @@ test("variantLabels lists variant IDs and distinct reasoning efforts", () => {
     ["thinking-off (none)", "high"],
   );
   assert.deepEqual(variantLabels({}), []);
+});
+
+test("toOpenAIUsage exposes inclusive totals and reasoning token details", () => {
+  assert.deepEqual(
+    toOpenAIUsage({
+      input: 11,
+      output: 3,
+      reasoning: 5,
+      cache: { read: 2, write: 1 },
+    }),
+    {
+      prompt_tokens: 14,
+      completion_tokens: 8,
+      total_tokens: 22,
+      prompt_tokens_details: { cached_tokens: 2 },
+      completion_tokens_details: { reasoning_tokens: 5 },
+    },
+  );
+});
+
+test("toOpenAIUsage reports zero reasoning when the provider omits it", () => {
+  assert.deepEqual(
+    toOpenAIUsage({ input: 10, output: 4, cache: { read: 0, write: 0 } }),
+    {
+      prompt_tokens: 10,
+      completion_tokens: 4,
+      total_tokens: 14,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens_details: { reasoning_tokens: 0 },
+    },
+  );
+  assert.equal(toOpenAIUsage(undefined), undefined);
 });
 
 test("toPiModel produces a text-only Pi model with live limits and thinking metadata", () => {

@@ -409,8 +409,9 @@ function baseChunk(id, model) {
   };
 }
 
-function createStreamWriter(response, id, model) {
+function createStreamWriter(response, id, model, options = {}) {
   const base = baseChunk(id, model);
+  const includeUsage = options.includeUsage === true;
   let started = false;
   let reasoningEmitted = "";
 
@@ -515,7 +516,10 @@ function createStreamWriter(response, id, model) {
       });
     }
 
-    if (usage) {
+    // OpenAI only sends a usage chunk when the caller opts in with
+    // stream_options.include_usage. Match that contract so a plain stream
+    // never ends with an unsolicited usage frame.
+    if (usage && includeUsage) {
       sse(response, { ...base, choices: [], usage });
     }
     if (!response.writableEnded && !response.destroyed) {
@@ -1459,6 +1463,10 @@ async function handleChat(request, response, body) {
   const toolChoiceNone = body.tool_choice === "none";
   const tools = !toolChoiceNone && Array.isArray(body.tools) ? body.tools : [];
   const wantsStream = body.stream === true;
+  // OpenAI clients must opt in to usage in the final stream chunk. Pi always
+  // does; other clients that omit stream_options should not receive it.
+  const includeStreamUsage =
+    wantsStream && body.stream_options?.include_usage === true;
   const responseFormat =
     body.response_format && typeof body.response_format === "object"
       ? body.response_format
@@ -1749,7 +1757,9 @@ async function handleChat(request, response, body) {
     abortController.abort(new Error("OpenCode generation timed out"));
   }, GENERATE_TIMEOUT_MS);
   const streamWriter = wantsStream
-    ? createStreamWriter(response, requestId, modelId)
+    ? createStreamWriter(response, requestId, modelId, {
+        includeUsage: includeStreamUsage,
+      })
     : null;
   const reasoningStream = streamWriter
     ? (delta) => streamWriter.reasoning(delta)

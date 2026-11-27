@@ -849,6 +849,11 @@ client libraries and gateways commonly rely on:
   `stream_options.include_usage` is `true`. Reasoning arrives first as
   `delta.reasoning_content`; answer text and tool calls follow after the JSON
   envelope is complete.
+- OpenAI usage accounting with inclusive `prompt_tokens` and
+  `completion_tokens`, prompt cache reads in
+  `prompt_tokens_details.cached_tokens`, and hidden thinking in
+  `completion_tokens_details.reasoning_tokens`. `completion_tokens` already
+  includes the reasoning subset, as the OpenAI schema requires.
 - `reasoning_content` on assistant messages and streaming deltas when the
   selected free model emits reasoning. This is the same field OpenAI-compatible
   clients use for chain-of-thought displays. Models without reasoning simply
@@ -1146,7 +1151,7 @@ SDK and persistence tests were run on 2026-11-27 against bridge 2.4.0.
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.9.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.10.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -1162,12 +1167,18 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passes 66/66, including mock-OpenCode integration tests that prove a
+`npm test` passes 68/68, including mock-OpenCode integration tests that prove a
 free-tier `429` triggers one `ouc hop`, a fresh session, and a successful retry,
 then returns `429` with `Retry-After` during the rotation cooldown. New 2.9.0
 tests prove reasoning is exposed as `reasoning_content`, streaming reasoning
 arrives before content, frames from a foreign session are never forwarded, and
-a free-tier failure delivered as a prompt event rotates and retries. Another
+a free-tier failure delivered as a prompt event rotates and retries. New 2.10.0
+tests prove `completion_tokens_details.reasoning_tokens` on non-streaming and
+metered streaming responses, inclusive completion totals, and that a plain
+stream never receives an unsolicited usage frame. Live 2.10.0 checks through
+the public srv.us tunnel verified the same payloads, and Pi 1.6.1 recorded the
+API's exact `input`, `output`, `cacheRead`, `reasoning`, and `totalTokens`
+counts without local estimation. Another
 integration test proves `reasoning_effort: "medium"` is clamped to the live
 `high` variant instead of returning `400`. The newer tests cover ledger-based
 session ownership, the startup request gate, generated thinking-level aliases,

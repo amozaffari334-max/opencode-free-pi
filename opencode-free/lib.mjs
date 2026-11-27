@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.9.0";
+export const BRIDGE_VERSION = "2.10.0";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -603,7 +603,14 @@ export async function discoverModels(options = {}) {
   return (await discoverFreeModels(options)).map(toPiModel);
 }
 
-/** Convert OpenCode token usage into OpenAI usage fields. */
+/**
+ * Convert OpenCode token usage into OpenAI usage fields.
+ *
+ * OpenCode reports `output` as visible output only and keeps the hidden
+ * reasoning count in `reasoning`. OpenAI's `completion_tokens` is inclusive of
+ * reasoning, so the total is `output + reasoning`. The same reasoning count is
+ * exposed as the standard `completion_tokens_details.reasoning_tokens` subset.
+ */
 export function toOpenAIUsage(tokens) {
   if (!tokens) return undefined;
   const cacheRead = Number(tokens.cache?.read || 0);
@@ -619,6 +626,9 @@ export function toOpenAIUsage(tokens) {
     total_tokens: promptTokens + completionTokens,
     prompt_tokens_details: {
       cached_tokens: cacheRead,
+    },
+    completion_tokens_details: {
+      reasoning_tokens: reasoning,
     },
   };
 }
