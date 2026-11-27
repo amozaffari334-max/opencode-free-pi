@@ -32,6 +32,19 @@ All notable changes to this project are documented here. The format follows
   command, even if OpenCode, Pi, or the rotation stack were removed.
 - Bridge version `2.7.0`.
 
+### Fixed
+
+- The bootstrap used OpenCode's v1 installer (`opencode.ai/install`), which
+  installs a client without the `service` API. A fresh or zipped Codespace
+  therefore started OpenCode 1 and the bridge could not list any models. The
+  bootstrap now installs OpenCode 2 from `opencode.ai/v2/install` and replaces
+  an existing OpenCode 1 binary. Verified in an empty Codespace, including the
+  stop/start and zero-touch Pi paths.
+- OpenCode serves the model catalog asynchronously after the service starts.
+  The bridge now retries a cold catalog, and `start-remote.sh` warms
+  `/v1/models` before reporting readiness. A first Pi run no longer sees a
+  transient empty model list after a Codespace start.
+
 ## [2.6.0] - 2026-11-27
 
 ### Added

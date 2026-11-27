@@ -192,6 +192,13 @@ bridge_healthy() {
   bridge_health
 }
 
+bridge_model_count() {
+  local body
+  body="$(curl -sS --max-time 20 \
+    -H "Authorization: Bearer $API_KEY" "$LOCAL_URL/v1/models" 2>/dev/null || true)"
+  printf '%s' "$body" | grep -o '"id":"' | wc -l | tr -d ' '
+}
+
 # A bridge can need a moment to start. If it is still unhealthy, restart it so
 # it picks up the current key and bind settings.
 if ! bridge_healthy; then
@@ -237,6 +244,18 @@ if ! bridge_healthy; then
   exit 1
 fi
 
+# OpenCode populates its model catalog asynchronously after the service starts.
+# Warm the bridge catalog before reporting readiness so the first Pi run or
+# `/model` picker never sees a transient empty list. This is bounded and only a
+# warning: a genuinely unavailable catalog should not break the tunnel.
+MODEL_COUNT=0
+MODEL_DEADLINE=$((SECONDS + 90))
+while [ "$SECONDS" -lt "$MODEL_DEADLINE" ]; do
+  MODEL_COUNT="$(bridge_model_count)"
+  [ "$MODEL_COUNT" -gt 0 ] && break
+  sleep 1
+done
+
 # Check for the supervisor first, then for a manually started srv.us SSH
 # process, so a second tunnel is not added on repeated runs.
 TUNNEL_RUNNING=0
@@ -256,7 +275,10 @@ if [ "$TUNNEL_RUNNING" -eq 0 ] &&
 fi
 
 if [ "$TUNNEL_RUNNING" -eq 0 ]; then
-  TUNNEL_LOG_OFFSET="$(wc -c <"$TUNNEL_LOG" 2>/dev/null || printf 0)"
+  TUNNEL_LOG_OFFSET=0
+  if [ -f "$TUNNEL_LOG" ]; then
+    TUNNEL_LOG_OFFSET="$(wc -c <"$TUNNEL_LOG")"
+  fi
   log "Starting srv.us tunnel supervisor"
   nohup bash "$SCRIPT_DIR/srvus-tunnel.sh" >>"$TUNNEL_LOG" 2>&1 </dev/null 9>&- &
   echo $! >"$TUNNEL_PID_FILE"
@@ -289,6 +311,11 @@ backup_persisted_state
 persist_ouc_assets
 
 log "Bridge is healthy at $LOCAL_URL (API key required)"
+if [ "$MODEL_COUNT" -gt 0 ]; then
+  log "Model catalog is ready ($MODEL_COUNT free model(s))"
+else
+  log "warning: the bridge is up but its model catalog is not ready yet"
+fi
 if [ "$TUNNEL_RUNNING" -eq 1 ]; then
   log "srv.us tunnel was already running"
 else

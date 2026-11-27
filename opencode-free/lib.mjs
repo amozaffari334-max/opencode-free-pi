@@ -135,17 +135,27 @@ export async function opencodeFetch(service, endpoint, options = {}) {
   return { status: response.status, ok: response.ok, data, text, headers: response.headers };
 }
 
-/** Fetch the complete OpenCode model catalog. */
+/** Fetch the complete OpenCode model catalog.
+ *
+ * A freshly started OpenCode service can answer /api/model before its provider
+ * catalog is populated. Retry empty catalogs briefly so the first client after
+ * a Codespace start does not see a false "no models" result. */
 export async function fetchModels(service) {
-  const response = await opencodeFetch(service, "/api/model", {
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok || !Array.isArray(response.data?.data)) {
-    throw new Error(
-      `OpenCode model catalog request failed (HTTP ${response.status}): ${formatServerError(response.data)}`,
-    );
+  const waitMs = Number(process.env.OPENCODE_FREE_CATALOG_WAIT_MS || 5000);
+  const deadline = Date.now() + (Number.isFinite(waitMs) ? Math.max(0, waitMs) : 5000);
+  for (;;) {
+    const response = await opencodeFetch(service, "/api/model", {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok || !Array.isArray(response.data?.data)) {
+      throw new Error(
+        `OpenCode model catalog request failed (HTTP ${response.status}): ${formatServerError(response.data)}`,
+      );
+    }
+    const models = response.data.data;
+    if (models.length > 0 || Date.now() >= deadline) return models;
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  return response.data.data;
 }
 
 /** True for OpenCode Zen models that are free (explicitly named or zero-cost). */
@@ -469,10 +479,21 @@ export function responseFormatInstruction(responseFormat) {
  * when the service descriptor or catalog is unavailable so callers can surface
  * the real error instead of registering stale model IDs.
  */
-export async function discoverModels() {
-  const service = readService();
-  const catalog = await fetchModels(service);
-  return catalog.filter(isFreeModel).map(toPiModel);
+export async function discoverModels({ service: providedService, waitMs: waitOverride } = {}) {
+  const service = providedService || readService();
+  // A cold OpenCode service can briefly report a catalog with no free models
+  // (or no cost data yet). Keep polling for a usable free-model list so the
+  // first Pi/model request after a Codespace start does not see a false empty
+  // catalog. The wait is bounded; a genuinely paid-only catalog still returns.
+  const configured = waitOverride ?? process.env.OPENCODE_FREE_CATALOG_WAIT_MS ?? 15000;
+  const waitMs = Number(configured);
+  const deadline = Date.now() + (Number.isFinite(waitMs) ? Math.max(0, waitMs) : 15000);
+  for (;;) {
+    const catalog = await fetchModels(service);
+    const models = catalog.filter(isFreeModel).map(toPiModel);
+    if (models.length > 0 || Date.now() >= deadline) return models;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 /** Convert OpenCode token usage into OpenAI usage fields. */

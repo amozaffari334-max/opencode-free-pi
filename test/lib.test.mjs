@@ -11,6 +11,8 @@ import {
   bearerToken,
   bridgeProjectConfig,
   buildPrompt,
+  discoverModels,
+  fetchModels,
   formatServerError,
   isAuthorized,
   isFreeModel,
@@ -73,6 +75,87 @@ test("isFreeModel accepts free IDs and zero-cost OpenCode models only", () => {
   assert.equal(isFreeModel({ providerID: "other", modelID: "free-model" }), false);
   assert.equal(isFreeModel({ providerID: "opencode", modelID: "no-cost-data" }), false);
   assert.equal(isFreeModel(null), false);
+});
+
+test("fetchModels retries while OpenCode's catalog warms up", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWait = process.env.OPENCODE_FREE_CATALOG_WAIT_MS;
+  let calls = 0;
+  process.env.OPENCODE_FREE_CATALOG_WAIT_MS = "2000";
+  globalThis.fetch = async () => {
+    calls += 1;
+    const data =
+      calls < 3
+        ? []
+        : [
+            {
+              providerID: "opencode",
+              modelID: "deepseek-v4.1-flash-free",
+              cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+            },
+          ];
+    return new Response(JSON.stringify({ data }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const models = await fetchModels({
+      url: "http://127.0.0.1:9",
+      password: "test",
+    });
+    assert.equal(models.length, 1);
+    assert.equal(models[0].modelID, "deepseek-v4.1-flash-free");
+    assert.equal(calls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWait === undefined) {
+      delete process.env.OPENCODE_FREE_CATALOG_WAIT_MS;
+    } else {
+      process.env.OPENCODE_FREE_CATALOG_WAIT_MS = originalWait;
+    }
+  }
+});
+
+test("discoverModels retries until free models appear", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    const data =
+      calls < 3
+        ? [
+            {
+              providerID: "opencode",
+              modelID: "paid-model",
+              cost: [{ input: 1, output: 2, cache: { read: 0, write: 0 } }],
+            },
+          ]
+        : [
+            {
+              providerID: "opencode",
+              modelID: "deepseek-v4.1-flash-free",
+              cost: [],
+            },
+          ];
+    return new Response(JSON.stringify({ data }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const models = await discoverModels({
+      service: { url: "http://127.0.0.1:9", password: "test" },
+      waitMs: 3000,
+    });
+    assert.ok(calls >= 3);
+    assert.deepEqual(
+      models.map((model) => model.id),
+      ["deepseek-v4.1-flash-free"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("bridgeProjectConfig disables native tool choice for every live free model", () => {

@@ -535,7 +535,9 @@ stack.
   image's Node is missing or too old
 - restores the saved API key, SSH key, public URL, Pi settings, and OpenCode
   config
-- installs OpenCode, Pi, and OpenCode Unlimited only when they are missing
+- installs OpenCode 2, Pi, and OpenCode Unlimited only when they are missing;
+  an existing OpenCode 1 client is replaced because the bridge needs the v2
+  `service` API
 - refreshes the shell hooks so later starts need no manual command
 
 `start-remote.sh` then:
@@ -546,6 +548,8 @@ stack.
 - installs or updates the Pi extension only when a file changed
 - creates the API key and the srv.us SSH key if they are missing
 - starts the bridge only when it is not healthy
+- waits for the live model catalog to be populated before reporting readiness,
+  so the first Pi run or `/model` picker never sees a cold empty list
 - starts a reconnecting srv.us tunnel supervisor in the background
 - writes the public URL to `~/.pi/agent/srv.us-url`
 

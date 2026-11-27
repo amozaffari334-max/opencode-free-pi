@@ -157,32 +157,59 @@ ensure_node() {
 }
 
 opencode_path() {
-  if command -v opencode >/dev/null 2>&1; then
-    command -v opencode
-  elif [ -x "$HOME/.opencode/bin/opencode" ]; then
+  # Prefer the per-user install so a stale distro or OpenCode 1 binary earlier
+  # in PATH cannot shadow the OpenCode 2 client this project starts.
+  if [ -x "$HOME/.opencode/bin/opencode" ]; then
     printf '%s\n' "$HOME/.opencode/bin/opencode"
+  elif command -v opencode >/dev/null 2>&1; then
+    command -v opencode
   fi
 }
 
+opencode_version() {
+  local binary="$1" version
+  version="$("$binary" --version 2>/dev/null |
+    grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)" || return 1
+  [ -n "$version" ] || return 1
+  printf '%s\n' "$version"
+}
+
+opencode_is_v2() {
+  local binary="$1" version major
+  version="$(opencode_version "$binary")" || return 1
+  major="${version%%.*}"
+  case "$major" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -ge 2 ]
+}
+
 ensure_opencode() {
-  local binary
+  local binary version
   binary="$(opencode_path || true)"
-  if [ -n "$binary" ]; then
-    log "OpenCode is installed at $binary"
+  if [ -n "$binary" ] && opencode_is_v2 "$binary"; then
+    log "OpenCode $(opencode_version "$binary") is installed at $binary"
     return 0
   fi
 
-  log "Installing OpenCode"
-  if curl -fsSL --max-time 300 https://opencode.ai/install |
+  if [ -n "$binary" ]; then
+    # opencode.ai/install only serves OpenCode 1 and explicitly refuses 2.x.
+    # The bridge requires the v2 service API, so replace any v1 client.
+    log "Upgrading OpenCode at $binary to OpenCode 2"
+  else
+    log "Installing OpenCode 2"
+  fi
+  if curl -fsSL --max-time 600 https://opencode.ai/v2/install |
     bash -s -- --no-modify-path >>"$STARTUP_LOG" 2>&1; then
     hash -r
   fi
+  export PATH="$HOME/.opencode/bin:$PATH"
   binary="$(opencode_path || true)"
-  if [ -n "$binary" ]; then
-    log "Installed OpenCode at $binary"
+  if [ -n "$binary" ] && opencode_is_v2 "$binary"; then
+    log "Installed OpenCode $(opencode_version "$binary") at $binary"
     return 0
   fi
-  log "warning: OpenCode installation failed; see $STARTUP_LOG"
+  log "warning: OpenCode 2 installation failed; see $STARTUP_LOG"
   return 1
 }
 
