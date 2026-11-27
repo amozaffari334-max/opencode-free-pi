@@ -205,7 +205,47 @@ level the model does not have, Pi uses the nearest supported level.
      tool calls.
 7. Pi executes the tool and sends a `tool` message back.
 8. The bridge creates the next inference request with the tool result.
-9. The session is deleted when the request finishes.
+9. The session is deleted when the request finishes, including error, timeout,
+   and 429-rotation paths. A crash can skip that cleanup, so bridge startup also
+   sweeps leftover sessions titled `Pi bridge inference`.
+
+### Why one session per request
+
+Pi sends its full transcript on every turn. Reusing one OpenCode session would
+append that transcript to the previous one, duplicating history and coupling
+concurrent requests. The bridge therefore creates a fresh session for each
+OpenAI request and removes it in `finally`. A 429 rotation stops the limited
+session, creates a new one behind the rotated egress address, and deletes both.
+Once the inference project is warm, session create/delete costs single-digit to
+low-tens of milliseconds, well below model latency. The first request also
+initializes the project, so it can take longer.
+
+### OpenCode's 85% auto-compaction
+
+OpenCode 2.3.2 compacts a session automatically when its estimated prompt
+reaches the model's ceiling. Defaults are `compaction.auto: true`,
+`compaction.keep: 15000`, and `compaction.background: true`. The ceiling is:
+
+```text
+context window - max(15% of the window, 16,000 tokens when the window >= 32,000)
+```
+
+For a 200K or 1M window that is 85% full. For a 100K window it is 84K, and for a
+32K window it is 16K. An unknown window never triggers automatic compaction. The
+runner checks the estimate before every step; a background summary starts 60K
+tokens before the ceiling. If the provider still rejects a request as too long,
+the overflow retry aims at 85% of the rejected size, then 70%, 50%, and 35%.
+
+This mechanism operates on OpenCode session history. The bridge keeps that
+history to one flattened user prompt per request: Pi's system prompt, tool
+schemas, and full conversation. OpenCode therefore never sees Pi's earlier
+turns as prior messages and cannot build a cross-request checkpoint. Automatic
+compaction cannot shrink Pi's accumulated transcript, and a summary produced
+inside a bridge session is discarded with that session. Very long Pi
+conversations can eventually reach the provider's context limit; start a new Pi
+session (or let Pi's own context management handle it) before that point. The
+bridge deliberately does not fake a longer OpenCode history or reuse sessions,
+because either would duplicate messages and break concurrent requests.
 
 ## Live model discovery
 
@@ -295,6 +335,26 @@ Examples from a live catalog (your catalog may differ):
 variant. Unsupported levels are marked `null` in Pi's `thinkingLevelMap`, so the
 local extension clamps them to the nearest available level before sending a
 request.
+
+### Pi's built-in `llama.cpp` provider
+
+Pi 1.6.1 hard-codes `off`/`medium` for every reasoning model discovered through
+its built-in `llama.cpp` provider. That is the reported "only medium" behavior:
+DeepSeek advertises `low`, `high`, and `max` in OpenCode, but the built-in
+provider offers only `medium` and the bridge clamps it to `high`.
+
+When this project's extension is installed and `LLAMA_BASE_URL` points at the
+bridge, the extension detects the bridge through `/health` and re-registers
+`llama.cpp` with the live per-model map. DeepSeek then shows
+`off`/`low`/`high`/`max`, and the selected level reaches OpenCode as the exact
+variant. A real llama.cpp server is never overridden because it does not answer
+with `"bridge":"opencode-free"`.
+
+The Termux env-only path still uses Pi's built-in provider, so its picker shows
+only `off`/`medium`. That is an upstream Pi limitation, not a catalog limit; the
+bridge still maps `medium` to the nearest live variant. Other machines can get
+the full levels by installing the same extension files; no `models.json` is
+needed.
 
 Direct OpenAI-compatible clients do not need to know a model's variant map. If
 a standard `reasoning_effort` value is not advertised, the bridge clamps it the
@@ -1029,9 +1089,10 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 ## Verified tests
 
 Tool-call tests were run on 2026-11-21. Thinking-level, XML/DSML recovery, and
-zero-touch discovery tests were repeated on 2026-11-27 against bridge 2.6.0 and
-Pi 1.6.1. OpenAI SDK and persistence tests were run on 2026-11-27 against
-bridge 2.4.0.
+zero-touch discovery tests were repeated on 2026-11-27 against bridge 2.7.1 and
+Pi 1.6.1. The same run verified the live `llama.cpp` thinking-level override and
+the startup session sweep. OpenAI SDK and persistence tests were run on
+2026-11-27 against bridge 2.4.0.
 
 ### Live catalog and health
 
@@ -1039,7 +1100,7 @@ bridge 2.4.0.
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.7.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.7.1","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401

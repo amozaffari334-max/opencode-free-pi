@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.7.0";
+export const BRIDGE_VERSION = "2.7.1";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */

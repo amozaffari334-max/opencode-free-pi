@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.1] - 2026-11-27
+
+### Added
+
+- Live `llama.cpp` provider override when `LLAMA_BASE_URL` points at this
+  bridge. Pi's built-in provider hard-codes `off`/`medium`; the extension now
+  re-registers it with the per-model map from the live OpenCode catalog. A
+  health check keeps real llama.cpp servers untouched.
+- Startup sweep for inference sessions left behind by a crashed or killed
+  bridge. The sweep deletes only sessions titled `Pi bridge inference` and runs
+  after the new process owns the bridge port.
+
+### Fixed
+
+- The reported "only medium" thinking-level display for DeepSeek under Pi's
+  built-in `llama.cpp` provider. With the extension installed, DeepSeek shows
+  `off`/`low`/`high`/`max` and sends the exact variant.
+- Leftover OpenCode sessions after an interrupted bridge request. Four stale
+  sessions from an earlier audit were removed by the first sweep.
+
+### Changed
+
+- Bridge version `2.7.1`.
+- Documented the one-session-per-request lifecycle and OpenCode's 85% automatic
+  compaction threshold, including why it cannot compact Pi's cross-request
+  transcript through the bridge.
+
 ## [2.7.0] - 2026-11-27
 
 ### Added

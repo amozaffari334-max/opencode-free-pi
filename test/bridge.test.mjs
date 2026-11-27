@@ -88,6 +88,22 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
     if (url.pathname === "/api/model") {
       return json(response, 200, { data: catalog });
     }
+    if (url.pathname === "/api/session" && request.method === "GET") {
+      return json(response, 200, {
+        data: [
+          {
+            id: "stale-session",
+            title: "Pi bridge inference",
+            location: { directory: projectDir },
+          },
+          {
+            id: "user-session",
+            title: "my own work",
+            location: { directory: projectDir },
+          },
+        ],
+      });
+    }
     if (url.pathname === "/api/session" && request.method === "POST") {
       const id = `session-${created.length + 1}`;
       created.push(id);
@@ -220,7 +236,12 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
     assert.equal(chat.status, 200, JSON.stringify(body));
     assert.equal(body.choices[0].message.content, "ROTATED_OK");
     assert.deepEqual(created, ["session-1", "session-2"]);
-    assert.deepEqual(deleted, ["session-1"]);
+    for (let attempt = 0; attempt < 50 && !deleted.includes("stale-session"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.ok(deleted.includes("stale-session"), "startup cleanup deletes leftover bridge sessions");
+    assert.ok(!deleted.includes("user-session"), "startup cleanup leaves other sessions alone");
+    assert.ok(deleted.includes("session-1"), "request cleanup deletes its session");
     assert.deepEqual(generated, ["session-1", "session-2"]);
     assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
 

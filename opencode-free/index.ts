@@ -100,6 +100,65 @@ function registerProvider(pi) {
   });
 }
 
+/**
+ * Pi's built-in llama.cpp provider hard-codes a two-state thinking map
+ * (`off`/`medium`) for every reasoning model. That is correct for a real
+ * llama.cpp server, whose template exposes one enable_thinking toggle, but it
+ * hides OpenCode's actual levels behind the bridge.
+ *
+ * When LLAMA_BASE_URL points at this bridge, register the same provider ID
+ * again with the live thinkingLevelMap. The health check keeps real llama.cpp
+ * servers untouched. The override is re-applied at session start because Pi's
+ * built-in registration can win after the extension factory queues its own.
+ */
+let llamaBridgeOverride = false;
+
+function llamaBaseUrl() {
+  const raw = String(process.env.LLAMA_BASE_URL || "").trim();
+  if (!raw) return null;
+  return raw.replace(/\/+$/, "").replace(/\/v1$/, "");
+}
+
+function llamaApiKey() {
+  return String(
+    process.env.LLAMA_API_KEY || resolveApiKey(AGENT_DIR).key || "",
+  ).trim();
+}
+
+async function registerLlamaBridgeProvider(pi) {
+  const base = llamaBaseUrl();
+  if (!base || registeredModels.length === 0) return false;
+
+  const key = llamaApiKey();
+  try {
+    const response = await fetch(`${base}/health`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!response.ok) return false;
+    const health = await response.json();
+    if (health?.bridge !== "opencode-free") return false;
+  } catch {
+    // The bridge may still be starting; session_start retries.
+    return false;
+  }
+
+  pi.registerProvider("llama.cpp", {
+    name: "llama.cpp (OpenCode Free bridge)",
+    baseUrl: `${base}/v1`,
+    apiKey: key || "local-bridge",
+    api: "openai-completions",
+    models: registeredModels,
+    async refreshModels() {
+      const models = await discoverModels();
+      if (models.length > 0) registeredModels = models.map(withThinkingMetadata);
+      return registeredModels;
+    },
+  });
+  llamaBridgeOverride = true;
+  return true;
+}
+
 function bridgeUrl() {
   return `http://${BRIDGE_HOST}:${BRIDGE_PORT}`;
 }
@@ -271,6 +330,11 @@ async function statusText() {
     lines.push(`Bridge error: ${bridgeHealthError}`);
   }
   lines.push(`Models registered: ${registeredModels.length}`);
+  if (llamaBaseUrl()) {
+    lines.push(
+      `llama.cpp override: ${llamaBridgeOverride ? "active (live thinking levels)" : "inactive (not a bridge URL or bridge unavailable)"}`,
+    );
+  }
   for (const model of registeredModels) {
     lines.push(`  - ${model.id} (context ${model.contextWindow}, max ${model.maxTokens})`);
   }
@@ -290,6 +354,7 @@ async function statusText() {
 export default async function (pi: ExtensionAPI) {
   await loadLiveModels();
   registerProvider(pi);
+  await registerLlamaBridgeProvider(pi);
 
   pi.on("session_start", async (_event, ctx) => {
     await ensureBridge(ctx);
@@ -297,6 +362,7 @@ export default async function (pi: ExtensionAPI) {
     const refreshed = await loadLiveModels();
     if (refreshed) {
       registerProvider(pi);
+      await registerLlamaBridgeProvider(pi);
       if (registeredModels.length === 0) {
         ctx.ui.notify("The live OpenCode catalog returned no free models.", "warning");
       }
@@ -311,7 +377,10 @@ export default async function (pi: ExtensionAPI) {
       const action = String(args || "").trim().toLowerCase();
       if (action === "refresh") {
         const refreshed = await loadLiveModels();
-        if (refreshed) registerProvider(pi);
+        if (refreshed) {
+          registerProvider(pi);
+          await registerLlamaBridgeProvider(pi);
+        }
         ctx.ui.notify(
           refreshed ? await statusText() : `Live model discovery failed: ${discoveryError}`,
           refreshed ? "info" : "error",
@@ -324,7 +393,10 @@ export default async function (pi: ExtensionAPI) {
         await new Promise((resolve) => setTimeout(resolve, 600));
         await ensureBridge(ctx);
         const refreshed = await loadLiveModels();
-        if (refreshed) registerProvider(pi);
+        if (refreshed) {
+          registerProvider(pi);
+          await registerLlamaBridgeProvider(pi);
+        }
         ctx.ui.notify(await statusText(), "info");
         return;
       }

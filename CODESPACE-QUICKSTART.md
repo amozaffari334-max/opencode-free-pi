@@ -72,7 +72,13 @@ pi
 ```
 
 Run `/model`, wait for `Model catalogs refreshed.`, and choose any live model.
-There is no `models.json`, provider extension, or manual model list.
+There is no `models.json` or manual model list. The project extension is already
+installed in this Codespace and re-registers `llama.cpp` with the live thinking
+map when `LLAMA_BASE_URL` points at the bridge, so DeepSeek shows
+`off`/`low`/`high`/`max` instead of the built-in provider's `off`/`medium`. A
+client with only the environment variables and no extension, such as the
+env-only Termux path, keeps Pi's built-in two-state toggle; the bridge still
+maps `medium` to the nearest live variant.
 
 ## Rebuilds are optional
 

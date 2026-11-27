@@ -488,6 +488,49 @@ async function deleteSession(service, sessionId) {
   }
 }
 
+/**
+ * Delete inference sessions left behind by an earlier bridge process.
+ *
+ * Normal requests remove their session in `finally`. A crash or `SIGKILL`
+ * skips that path, so the next bridge startup sweeps sessions by the title the
+ * bridge alone assigns. This runs after the new process owns the port, which
+ * avoids deleting sessions belonging to a second bridge that failed to bind.
+ */
+async function cleanupStaleSessions(service) {
+  let sessions;
+  try {
+    const response = await opencodeFetch(service, "/api/session", {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok || !Array.isArray(response.data?.data)) return;
+    sessions = response.data.data.filter(
+      (session) => session?.id && session.title === "Pi bridge inference",
+    );
+  } catch (error) {
+    log("WARN", `startup session cleanup could not list sessions: ${error.message}`);
+    return;
+  }
+  if (sessions.length === 0) return;
+
+  let removed = 0;
+  for (const session of sessions) {
+    try {
+      const response = await opencodeFetch(
+        service,
+        `/api/session/${encodeURIComponent(session.id)}`,
+        { method: "DELETE", signal: AbortSignal.timeout(5000) },
+      );
+      if (response.ok) removed += 1;
+    } catch {
+      // Try the remaining sessions.
+    }
+  }
+  log(
+    "INFO",
+    `startup session cleanup removed ${removed}/${sessions.length} leftover inference session(s)`,
+  );
+}
+
 async function generate(service, sessionId, prompt, signal, reasoningEffort) {
   const payload = { prompt };
   if (reasoningEffort) payload.reasoning_effort = reasoningEffort;
@@ -1140,6 +1183,13 @@ server.listen(BRIDGE_PORT, BRIDGE_BIND_HOST, () => {
     "INFO",
     `OpenCode Free bridge ${BRIDGE_VERSION} listening on http://${BRIDGE_BIND_HOST}:${BRIDGE_PORT}`,
   );
+  try {
+    cleanupStaleSessions(readService()).catch((error) => {
+      log("WARN", `startup session cleanup failed: ${error.message}`);
+    });
+  } catch (error) {
+    log("WARN", `startup session cleanup skipped: ${error.message}`);
+  }
   if (API_KEY) {
     log("INFO", `API key gate enabled (source: ${AUTH.source})`);
   } else {
