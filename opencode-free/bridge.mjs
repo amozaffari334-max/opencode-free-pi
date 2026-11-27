@@ -20,16 +20,24 @@ import {
   BRIDGE_BIND_HOST,
   BRIDGE_PORT,
   BRIDGE_VERSION,
+  COMPACTION_THRESHOLD,
   applyStopSequence,
   bridgeProjectConfig,
   buildPrompt,
+  contentToText,
+  contextOverflowMessage,
+  discoverFreeModels,
   discoverModels,
+  estimateTextTokens,
   fetchModels,
+  findCompactionCut,
   formatServerError,
   isAuthorized,
+  isContextOverflowError,
   isFreeModel,
   isRateLimitError,
   isReasoningRejection,
+  modelAliasEntries,
   normalizeThinkingLevel,
   openaiError,
   opencodeFetch,
@@ -37,8 +45,12 @@ import {
   readService,
   resolveApiKey,
   resolveVariantWithFallback,
+  selectSummarizerModel,
+  splitTextByTokenBudget,
+  toOpenAIAliasModel,
   toOpenAIModel,
   toOpenAIUsage,
+  toPiModel,
   variantLabels,
 } from "./lib.mjs";
 
@@ -65,8 +77,102 @@ const EGRESS_PROXY =
   null;
 const ROTATE_ON_429 = process.env.OPENCODE_FREE_ROTATE_ON_429 !== "0";
 const OUC_BIN = process.env.OPENCODE_FREE_OUC_BIN || "ouc";
+const SESSION_METADATA_KEY = "opencode-free";
+const SESSION_METADATA_KIND = "inference";
+const SESSION_LEDGER_FILE = path.join(AGENT_DIR, "opencode-free-sessions.json");
+const BRIDGE_ID_FILE = path.join(AGENT_DIR, "opencode-free-bridge-id");
+const BRIDGE_ID = loadBridgeId();
+const ownedSessions = loadOwnedSessions();
 let lastRotationAt = 0;
 let rotationPromise = null;
+let startupComplete = false;
+let startupState = "starting";
+
+/**
+ * Stable, private identity for this bridge installation. It is only an
+ * additional metadata check; ownership is ultimately the session ID ledger,
+ * so a user session can never enter the sweep unless the bridge generated its
+ * ID and recorded it before creation.
+ */
+function loadBridgeId() {
+  const configured = String(process.env.OPENCODE_FREE_BRIDGE_ID || "").trim();
+  if (configured) return configured;
+
+  try {
+    const saved = fs.readFileSync(BRIDGE_ID_FILE, "utf8").trim();
+    if (/^[a-z0-9][a-z0-9._-]{7,127}$/i.test(saved)) return saved;
+  } catch {
+    // First run, or the file is unreadable.
+  }
+
+  const id = randomUUID().replace(/-/g, "");
+  try {
+    fs.mkdirSync(path.dirname(BRIDGE_ID_FILE), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(BRIDGE_ID_FILE, id + "\n", { mode: 0o600 });
+  } catch {
+    // The in-memory identity still keeps this process isolated.
+  }
+  return id;
+}
+
+/**
+ * Durable list of sessions this bridge has created. The startup sweep only
+ * visits these IDs; it never scans or deletes sessions merely because their
+ * title looks like a bridge session.
+ */
+function loadOwnedSessions() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SESSION_LEDGER_FILE, "utf8"));
+    const ids = Array.isArray(parsed?.sessions) ? parsed.sessions : [];
+    return new Set(
+      ids.filter(
+        (id) => typeof id === "string" && /^ses[a-z0-9_-]*$/i.test(id),
+      ),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function saveOwnedSessions() {
+  try {
+    fs.mkdirSync(path.dirname(SESSION_LEDGER_FILE), {
+      recursive: true,
+      mode: 0o700,
+    });
+    const temporary = `${SESSION_LEDGER_FILE}.${process.pid}.tmp`;
+    const body =
+      JSON.stringify(
+        { version: 1, sessions: [...ownedSessions].sort() },
+        null,
+        2,
+      ) + "\n";
+    fs.writeFileSync(temporary, body, { mode: 0o600 });
+    fs.renameSync(temporary, SESSION_LEDGER_FILE);
+  } catch (error) {
+    log("WARN", `could not persist the bridge session ledger: ${error.message}`);
+  }
+}
+
+function rememberSession(sessionId) {
+  if (!sessionId || ownedSessions.has(sessionId)) return;
+  ownedSessions.add(sessionId);
+  saveOwnedSessions();
+}
+
+function forgetSession(sessionId) {
+  if (!sessionId || !ownedSessions.delete(sessionId)) return;
+  saveOwnedSessions();
+}
+
+function sessionOwnershipMetadata() {
+  return {
+    [SESSION_METADATA_KEY]: {
+      kind: SESSION_METADATA_KIND,
+      owner: BRIDGE_ID,
+    },
+  };
+}
 
 function log(level, message) {
   const line = `${new Date().toISOString()} [${level}] ${message}\n`;
@@ -454,18 +560,32 @@ async function createSession(service, model, variant, directory) {
   const modelRef = { id: model.modelID || model.id, providerID: model.providerID };
   if (variant) modelRef.variant = variant;
 
+  // Generate the ID ourselves so the ledger can be written before the session
+  // exists. If the process dies between these two steps, the next startup sees
+  // an ID whose GET returns 404 and simply drops it from the ledger.
+  const sessionId = "ses_" + randomUUID().replace(/-/g, "");
   const payload = {
+    id: sessionId,
     title: "Pi bridge inference",
     agent: "build",
     model: modelRef,
+    metadata: sessionOwnershipMetadata(),
   };
   if (directory) payload.location = { directory };
 
-  const response = await opencodeFetch(service, "/api/session", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  rememberSession(sessionId);
+  let response;
+  try {
+    response = await opencodeFetch(service, "/api/session", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    forgetSession(sessionId);
+    throw error;
+  }
   if (!response.ok || !response.data?.data?.id) {
+    forgetSession(sessionId);
     const error = new Error(
       `OpenCode session creation failed (HTTP ${response.status}): ${formatServerError(response.data)}`,
     );
@@ -473,61 +593,100 @@ async function createSession(service, model, variant, directory) {
     error.data = response.data;
     throw error;
   }
-  return response.data.data.id;
+
+  const createdId = response.data.data.id;
+  if (createdId !== sessionId) {
+    forgetSession(sessionId);
+    rememberSession(createdId);
+  }
+  return createdId;
 }
 
 async function deleteSession(service, sessionId) {
   if (!sessionId) return;
   try {
-    await opencodeFetch(service, `/api/session/${encodeURIComponent(sessionId)}`, {
-      method: "DELETE",
-      signal: AbortSignal.timeout(10000),
-    });
+    const response = await opencodeFetch(
+      service,
+      `/api/session/${encodeURIComponent(sessionId)}`,
+      {
+        method: "DELETE",
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (response.ok || response.status === 404) forgetSession(sessionId);
   } catch {
-    // Best-effort cleanup.
+    // Keep the ID in the ledger so the next startup sweep can retry. If the
+    // session is already gone, that sweep will see 404 and forget it.
   }
 }
 
 /**
- * Delete inference sessions left behind by an earlier bridge process.
+ * Delete sessions left behind by an earlier bridge process.
  *
- * Normal requests remove their session in `finally`. A crash or `SIGKILL`
- * skips that path, so the next bridge startup sweeps sessions by the title the
- * bridge alone assigns. This runs after the new process owns the port, which
- * avoids deleting sessions belonging to a second bridge that failed to bind.
+ * The sweep never scans the OpenCode session catalog. It visits only IDs this
+ * bridge generated and persisted in its private ledger, then verifies the
+ * per-session ownership metadata before deleting. A legitimate user session
+ * therefore cannot be selected by a title, directory, or project heuristic.
+ *
+ * Normal requests remove their session in `finally`. A crash or SIGKILL skips
+ * that path, so the ID remains in the ledger for the next startup.
  */
 async function cleanupStaleSessions(service) {
-  let sessions;
-  try {
-    const response = await opencodeFetch(service, "/api/session", {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok || !Array.isArray(response.data?.data)) return;
-    sessions = response.data.data.filter(
-      (session) => session?.id && session.title === "Pi bridge inference",
-    );
-  } catch (error) {
-    log("WARN", `startup session cleanup could not list sessions: ${error.message}`);
+  const ids = [...ownedSessions];
+  if (ids.length === 0) {
+    log("INFO", "startup session cleanup: no owned sessions to sweep");
     return;
   }
-  if (sessions.length === 0) return;
 
   let removed = 0;
-  for (const session of sessions) {
+  for (const sessionId of ids) {
     try {
-      const response = await opencodeFetch(
+      const current = await opencodeFetch(
         service,
-        `/api/session/${encodeURIComponent(session.id)}`,
+        `/api/session/${encodeURIComponent(sessionId)}`,
+        { signal: AbortSignal.timeout(5000) },
+      );
+      if (current.status === 404) {
+        forgetSession(sessionId);
+        continue;
+      }
+      if (!current.ok) {
+        log(
+          "WARN",
+          `startup cleanup could not verify session ${sessionId} (HTTP ${current.status})`,
+        );
+        continue;
+      }
+
+      const marker = current.data?.data?.metadata?.[SESSION_METADATA_KEY];
+      if (
+        marker?.kind !== SESSION_METADATA_KIND ||
+        marker?.owner !== BRIDGE_ID
+      ) {
+        log(
+          "WARN",
+          `startup cleanup refused session ${sessionId}: ownership metadata does not match this bridge`,
+        );
+        forgetSession(sessionId);
+        continue;
+      }
+
+      const deleted = await opencodeFetch(
+        service,
+        `/api/session/${encodeURIComponent(sessionId)}`,
         { method: "DELETE", signal: AbortSignal.timeout(5000) },
       );
-      if (response.ok) removed += 1;
+      if (deleted.ok || deleted.status === 404) {
+        removed += 1;
+        forgetSession(sessionId);
+      }
     } catch {
-      // Try the remaining sessions.
+      // Keep the ID for the next startup.
     }
   }
   log(
     "INFO",
-    `startup session cleanup removed ${removed}/${sessions.length} leftover inference session(s)`,
+    `startup session cleanup removed ${removed}/${ids.length} owned leftover session(s)`,
   );
 }
 
@@ -590,12 +749,292 @@ async function generateWithRotation(
   }
 }
 
+/**
+ * Build the live alias index for the current catalog.
+ *
+ * Aliases never shadow a real model ID. They are recomputed from the catalog
+ * on every list/retrieve/chat call, so a variant added or removed in OpenCode
+ * appears or disappears without a bridge restart.
+ */
+function buildAliasIndex(freeModels) {
+  const baseIds = new Set(
+    freeModels.map((model) => String(model.modelID || model.id)),
+  );
+  const aliases = [];
+  const byId = new Map();
+  for (const base of freeModels) {
+    for (const alias of modelAliasEntries(base)) {
+      if (baseIds.has(alias.id) || byId.has(alias.id)) continue;
+      const entry = { ...alias, base };
+      byId.set(alias.id, entry);
+      aliases.push(entry);
+    }
+  }
+  return { aliases, byId };
+}
+
+/** Compact an OpenAI-style conversation into readable text for summarization. */
+function serializeMessagesForSummary(messages) {
+  const parts = [];
+  for (const message of messages) {
+    if (!message || message.role === "system" || message.role === "developer") {
+      continue;
+    }
+    if (message.role === "user") {
+      parts.push(`USER:\n${contentToText(message.content)}`);
+      continue;
+    }
+    if (message.role === "assistant") {
+      const calls = Array.isArray(message.tool_calls)
+        ? message.tool_calls
+            .map((call) => {
+              const name = call?.function?.name || call?.name || "unknown";
+              const args =
+                call?.function?.arguments ?? call?.arguments ?? {};
+              return `${name}(${typeof args === "string" ? args : JSON.stringify(args)})`;
+            })
+            .join("\n")
+        : "";
+      parts.push(
+        `ASSISTANT:\n${contentToText(message.content)}${calls ? `\nTOOL CALLS:\n${calls}` : ""}`,
+      );
+      continue;
+    }
+    if (message.role === "tool") {
+      parts.push(
+        `TOOL RESULT${message.name ? ` (${message.name})` : ""}:\n${contentToText(message.content)}`,
+      );
+    }
+  }
+  return parts.join("\n\n---\n\n");
+}
+
+function buildSummaryPrompt(text, label) {
+  return `You are the compaction model for Pi Coding Agent. Summarize the conversation excerpt below so another model can continue the work without seeing the original messages.
+
+Task: ${label}
+
+Preserve, in plain text:
+- the user's goals, requirements, and constraints
+- decisions and their reasons
+- files, commands, errors, and test results
+- unresolved work and the next concrete step
+
+Do not invent facts. Do not call tools. Return only the summary text, with no JSON envelope, no markdown fences, and no commentary about these instructions.
+
+<conversation_excerpt>
+${text}
+</conversation_excerpt>`;
+}
+
+async function callSummarizer(service, model, projectDirectory, text, label) {
+  const prompt = buildSummaryPrompt(text, label);
+  let sessionId;
+  try {
+    sessionId = await createSession(
+      service,
+      model,
+      undefined,
+      projectDirectory,
+    );
+    const generation = await generateWithRotation(
+      service,
+      sessionId,
+      prompt,
+      AbortSignal.timeout(GENERATE_TIMEOUT_MS),
+      null,
+      model,
+      undefined,
+      projectDirectory,
+    );
+    sessionId = generation.sessionId;
+    const summary = String(generation.result?.text || "")
+      .trim()
+      .replace(/^```(?:text|markdown)?\s*/i, "")
+      .replace(/```$/i, "")
+      .trim();
+    if (!summary) throw new Error("summarizer returned an empty response");
+    return summary;
+  } finally {
+    if (sessionId) await deleteSession(service, sessionId);
+  }
+}
+
+/**
+ * Summarize arbitrarily large text by chunking.
+ *
+ * The summarizer is already the largest-context model in the live catalog. If
+ * even that window is too small, split the transcript into chunks, summarize
+ * each, then recursively summarize the partial summaries. If the provider still
+ * reports overflow, halve the chunk budget and retry. Nothing is truncated.
+ */
+async function summarizeText(text, options) {
+  const {
+    service,
+    model,
+    projectDirectory,
+    label,
+    depth = 0,
+  } = options;
+  const contextWindow = Number(model?.limit?.context) || 128000;
+  const budget =
+    Number(options.budget) || Math.max(1024, Math.floor(contextWindow * 0.55));
+
+  if (estimateTextTokens(text) <= budget) {
+    try {
+      return await callSummarizer(
+        service,
+        model,
+        projectDirectory,
+        text,
+        label,
+      );
+    } catch (error) {
+      if (
+        isContextOverflowError(error.data) &&
+        budget > 1024 &&
+        depth < 6
+      ) {
+        log(
+          "WARN",
+          `summarizer still overflowed; reducing chunk budget from ${budget} to ${Math.floor(budget / 2)} tokens`,
+        );
+        return summarizeText(text, {
+          ...options,
+          budget: Math.floor(budget / 2),
+          depth: depth + 1,
+        });
+      }
+      throw error;
+    }
+  }
+
+  if (depth >= 6) {
+    throw new Error("summarization did not converge below the context limit");
+  }
+
+  const chunks = splitTextByTokenBudget(text, budget);
+  const partials = [];
+  for (let index = 0; index < chunks.length; index += 1) {
+    partials.push(
+      await callSummarizer(
+        service,
+        model,
+        projectDirectory,
+        chunks[index],
+        `${label} (part ${index + 1}/${chunks.length})`,
+      ),
+    );
+  }
+  return summarizeText(partials.join("\n\n"), {
+    ...options,
+    label: `${label} (combined)`,
+    depth: depth + 1,
+  });
+}
+
+/**
+ * Replace the oldest complete turns with a generated summary.
+ *
+ * Pi 1.6.1 has native auto-compaction, but it compacts Pi's local transcript
+ * and retries. The bridge receives one flattened prompt, so a single oversized
+ * request cannot be repaired by Pi. This pass complements Pi: it compacts the
+ * request the bridge is about to send, using the largest live context window
+ * for the summarizer and chunking if even that window is insufficient.
+ */
+async function compactMessages({
+  messages,
+  tools,
+  responseFormat,
+  contextWindow,
+  freeModels,
+  activeModel,
+  service,
+  projectDirectory,
+  requestId,
+}) {
+  const cut = findCompactionCut(messages, tools, {
+    contextWindow,
+    responseFormat,
+  });
+  if (cut === null) {
+    log(
+      "WARN",
+      `request ${requestId} context is at ${Math.round(
+        (estimateTextTokens(buildPrompt(messages, tools, { responseFormat })) /
+          contextWindow) *
+          100,
+      )}% but there is no older complete turn to summarize`,
+    );
+    return null;
+  }
+
+  const oldMessages = messages.slice(0, cut);
+  const oldText = serializeMessagesForSummary(oldMessages).trim();
+  if (!oldText) return null;
+
+  const summarizer = selectSummarizerModel(freeModels, activeModel);
+  if (!summarizer) return null;
+
+  const summarizerId = summarizer.modelID || summarizer.id;
+  log(
+    "INFO",
+    `request ${requestId} auto-compacting ${oldMessages.length} older message(s) with ${summarizerId} (context=${summarizer.limit?.context || "unknown"})`,
+  );
+  const summary = await summarizeText(oldText, {
+    service,
+    model: summarizer,
+    projectDirectory,
+    label: `Conversation history before the current request (${oldMessages.length} messages)`,
+  });
+  if (!summary.trim()) return null;
+
+  const summaryMessage = {
+    role: "system",
+    content: `[Bridge auto-compaction summary of ${oldMessages.length} earlier message(s)]\n${summary}`,
+  };
+  // Replace the summarized turns instead of keeping them beside the summary.
+  // System/developer instructions are not conversation turns and must survive.
+  const preserved = messages
+    .slice(0, cut)
+    .filter(
+      (message) =>
+        message?.role === "system" || message?.role === "developer",
+    );
+  const compacted = [...preserved, summaryMessage, ...messages.slice(cut)];
+
+  return {
+    messages: compacted,
+    summary,
+    summarizer,
+    summarizedMessages: oldMessages.length,
+    cut,
+  };
+}
+
 async function handleChat(request, response, body) {
+  if (!startupComplete) {
+    log(
+      "WARN",
+      `rejecting chat request while startup session cleanup is ${startupState}`,
+    );
+    return sendJson(
+      response,
+      503,
+      openaiError(
+        "The bridge is still cleaning up stale inference sessions. Retry shortly.",
+        "bridge_starting",
+        "server_error",
+      ),
+      { "retry-after": "1" },
+    );
+  }
+
   const requestId = "chatcmpl-" + randomUUID().replace(/-/g, "").slice(0, 24);
   const startedAt = Date.now();
   const parsedModel = parseModelField(body.model);
   const modelId = parsedModel.modelId;
-  const messages = Array.isArray(body.messages) ? body.messages : [];
+  let messages = Array.isArray(body.messages) ? body.messages : [];
   const toolChoiceNone = body.tool_choice === "none";
   const tools = !toolChoiceNone && Array.isArray(body.tools) ? body.tools : [];
   const wantsStream = body.stream === true;
@@ -604,7 +1043,7 @@ async function handleChat(request, response, body) {
       ? body.response_format
       : null;
   const stop = body.stop;
-  const requestedThinking =
+  let requestedThinking =
     parsedModel.thinkingLevel ||
     normalizeThinkingLevel(body.thinking_level) ||
     normalizeThinkingLevel(body.reasoning_effort) ||
@@ -740,10 +1179,15 @@ async function handleChat(request, response, body) {
   }
 
   const freeModels = catalog.filter(isFreeModel);
+  const aliasIndex = buildAliasIndex(freeModels);
+  const alias = aliasIndex.byId.get(modelId);
+  const baseModelId = alias
+    ? String(alias.base.modelID || alias.base.id)
+    : modelId;
   const model = freeModels.find(
     (candidate) =>
       candidate.providerID === "opencode" &&
-      (candidate.modelID === modelId || candidate.id === modelId),
+      (candidate.modelID === baseModelId || candidate.id === baseModelId),
   );
   if (!model) {
     const available = freeModels.map((candidate) => candidate.modelID || candidate.id);
@@ -757,6 +1201,19 @@ async function handleChat(request, response, body) {
         "invalid_request_error",
         "model",
       ),
+    );
+  }
+  if (alias) {
+    if (requestedThinking && requestedThinking !== alias.level) {
+      log(
+        "WARN",
+        `request ${requestId} alias ${modelId} fixes reasoning at "${alias.level}"; ignoring requested "${requestedThinking}"`,
+      );
+    }
+    requestedThinking = alias.level;
+    log(
+      "INFO",
+      `request ${requestId} alias ${modelId} resolved to ${baseModelId} with fixed thinking=${alias.level}`,
     );
   }
 
@@ -775,7 +1232,51 @@ async function handleChat(request, response, body) {
   const availableToolNames = new Set(
     tools.map((tool) => tool?.function?.name || tool?.name).filter(Boolean),
   );
-  const prompt = buildPrompt(messages, tools, { responseFormat });
+  let prompt = buildPrompt(messages, tools, { responseFormat });
+  const contextWindow = Number(model.limit?.context) || 0;
+  let estimatedPromptTokens = estimateTextTokens(prompt);
+  if (
+    contextWindow > 0 &&
+    estimatedPromptTokens >= contextWindow * COMPACTION_THRESHOLD
+  ) {
+    log(
+      "WARN",
+      `request ${requestId} estimated context usage is ${Math.round(
+        (estimatedPromptTokens / contextWindow) * 100,
+      )}% (${estimatedPromptTokens}/${contextWindow}); attempting bridge-side compaction`,
+    );
+    try {
+      const compaction = await compactMessages({
+        messages,
+        tools,
+        responseFormat,
+        contextWindow,
+        freeModels,
+        activeModel: model,
+        service,
+        projectDirectory,
+        requestId,
+      });
+      if (compaction) {
+        messages = compaction.messages;
+        prompt = buildPrompt(messages, tools, { responseFormat });
+        estimatedPromptTokens = estimateTextTokens(prompt);
+        log(
+          "INFO",
+          `request ${requestId} compacted ${compaction.summarizedMessages} older message(s) with ${compaction.summarizer.modelID || compaction.summarizer.id}; prompt is now ~${estimatedPromptTokens} tokens (${Math.round(
+            (estimatedPromptTokens / contextWindow) * 100,
+          )}%)`,
+        );
+      }
+    } catch (error) {
+      log(
+        "WARN",
+        `request ${requestId} bridge-side compaction failed: ${
+          formatServerError(error.data) || error.message
+        }`,
+      );
+    }
+  }
   log(
     "INFO",
     `request ${requestId} resolved model=${model.modelID || model.id} provider=${model.providerID} promptChars=${prompt.length} toolNames=${[...availableToolNames].join(",") || "(none)"}`,
@@ -971,6 +1472,18 @@ async function handleChat(request, response, body) {
       }
     }
 
+    if (error.data && isContextOverflowError(error.data)) {
+      return sendJson(
+        response,
+        400,
+        openaiError(
+          contextOverflowMessage(error.data),
+          "context_length_exceeded",
+          "invalid_request_error",
+        ),
+      );
+    }
+
     if (error.data && isRateLimitError(error.data)) {
       return sendJson(
         response,
@@ -1028,12 +1541,16 @@ async function handleProps(response, url) {
 
 async function handleModels(response) {
   try {
-    const models = await discoverModels();
+    const freeModels = await discoverFreeModels();
+    const aliasIndex = buildAliasIndex(freeModels);
     const now = Math.floor(Date.now() / 1000);
-    sendJson(response, 200, {
-      object: "list",
-      data: models.map((model) => toOpenAIModel(model, now)),
-    });
+    const data = [
+      ...freeModels.map((model) => toOpenAIModel(toPiModel(model), now)),
+      ...aliasIndex.aliases.map((alias) =>
+        toOpenAIAliasModel(alias.base, alias, now),
+      ),
+    ];
+    sendJson(response, 200, { object: "list", data });
   } catch (error) {
     sendJson(
       response,
@@ -1046,8 +1563,22 @@ async function handleModels(response) {
 async function handleModel(response, rawId) {
   try {
     const { modelId } = parseModelField(rawId);
-    const models = await discoverModels();
-    const model = models.find((entry) => entry.id === modelId);
+    const freeModels = await discoverFreeModels();
+    const aliasIndex = buildAliasIndex(freeModels);
+    const now = Math.floor(Date.now() / 1000);
+
+    const alias = aliasIndex.byId.get(modelId);
+    if (alias) {
+      return sendJson(
+        response,
+        200,
+        toOpenAIAliasModel(alias.base, alias, now),
+      );
+    }
+
+    const model = freeModels.find(
+      (entry) => String(entry.modelID || entry.id) === modelId,
+    );
     if (!model) {
       return sendJson(
         response,
@@ -1060,8 +1591,7 @@ async function handleModel(response, rawId) {
         ),
       );
     }
-    const now = Math.floor(Date.now() / 1000);
-    sendJson(response, 200, toOpenAIModel(model, now));
+    sendJson(response, 200, toOpenAIModel(toPiModel(model), now));
   } catch (error) {
     sendJson(
       response,
@@ -1093,6 +1623,10 @@ async function handleHealth(response) {
     serviceUrl,
     logFile: LOG_FILE,
     bind: `${BRIDGE_BIND_HOST}:${BRIDGE_PORT}`,
+    startup: {
+      complete: startupComplete,
+      state: startupState,
+    },
     authRequired: Boolean(API_KEY),
     rateLimit: {
       egressProxy: EGRESS_PROXY || null,
@@ -1183,13 +1717,19 @@ server.listen(BRIDGE_PORT, BRIDGE_BIND_HOST, () => {
     "INFO",
     `OpenCode Free bridge ${BRIDGE_VERSION} listening on http://${BRIDGE_BIND_HOST}:${BRIDGE_PORT}`,
   );
-  try {
-    cleanupStaleSessions(readService()).catch((error) => {
+  startupState = "sweeping";
+  void (async () => {
+    try {
+      await cleanupStaleSessions(readService());
+      startupState = "ready";
+    } catch (error) {
+      startupState = `sweep failed: ${error.message}`;
       log("WARN", `startup session cleanup failed: ${error.message}`);
-    });
-  } catch (error) {
-    log("WARN", `startup session cleanup skipped: ${error.message}`);
-  }
+    } finally {
+      startupComplete = true;
+      log("INFO", "startup session cleanup complete; inference requests enabled");
+    }
+  })();
   if (API_KEY) {
     log("INFO", `API key gate enabled (source: ${AUTH.source})`);
   } else {

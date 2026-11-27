@@ -61,10 +61,12 @@ OpenCode never executes a tool for Pi. `session.generate` is inference-only.
 
 - **Live-only model catalog.** The Pi model list is fetched from the local
   OpenCode server at extension load and refreshed on every session start. There
-  is no fallback list, no alias table, and no hard-coded model ID.
+  is no fallback list and no hard-coded model ID. Fixed-thinking aliases are
+  generated from the same live variants, not from a static table.
 - **Thinking levels come from OpenCode.** Pi's per-model levels are built from
   the variants the live catalog advertises. There are no family rules and no
-  invented efforts.
+  invented efforts. Clients without a thinking picker can use a generated
+  `<model>-<level>` alias instead.
 - **All Pi tools stay in Pi.** `read`, `write`, `edit`, `bash`, `grep`, `find`,
   and `ls` are executed by Pi's tool runner.
 - **Zero runtime dependencies.** Node.js built-ins plus `fetch()` only.
@@ -173,6 +175,10 @@ pi -p --provider opencode-free --model <model-id> --thinking high \
 pi -p --provider opencode-free --model <model-id>:max \
   "What is 2+2? Reply with just the number."
 
+# Fixed-thinking alias for clients without a picker
+pi -p --provider opencode-free --model <model-id>-high \
+  "What is 2+2? Reply with just the number."
+
 # Inside an interactive Pi session
 /set-thinking high
 /set-thinking off
@@ -206,8 +212,12 @@ level the model does not have, Pi uses the nearest supported level.
 7. Pi executes the tool and sends a `tool` message back.
 8. The bridge creates the next inference request with the tool result.
 9. The session is deleted when the request finishes, including error, timeout,
-   and 429-rotation paths. A crash can skip that cleanup, so bridge startup also
-   sweeps leftover sessions titled `Pi bridge inference`.
+   and 429-rotation paths. The bridge generates each session ID, records it in a
+   private ledger before creating the session, and tags the session with
+   ownership metadata. A crash can skip request cleanup, so bridge startup
+   verifies and deletes only IDs from that ledger. It never scans the session
+   catalog by title, directory, or project. Inference requests are gated until
+   that sweep finishes.
 
 ### Why one session per request
 
@@ -220,32 +230,36 @@ Once the inference project is warm, session create/delete costs single-digit to
 low-tens of milliseconds, well below model latency. The first request also
 initializes the project, so it can take longer.
 
-### OpenCode's 85% auto-compaction
+### Context management and compaction
 
-OpenCode 2.3.2 compacts a session automatically when its estimated prompt
-reaches the model's ceiling. Defaults are `compaction.auto: true`,
-`compaction.keep: 15000`, and `compaction.background: true`. The ceiling is:
+OpenCode's own compactor is designed for long-lived OpenCode sessions. The
+bridge keeps each request to one flattened prompt (Pi's system prompt, tool
+schemas, and conversation), so OpenCode cannot checkpoint Pi's cross-request
+transcript. Pi 1.6.1 also compacts its local history, but it cannot split one
+prompt that is already oversized when the bridge receives it.
 
-```text
-context window - max(15% of the window, 16,000 tokens when the window >= 32,000)
-```
+The bridge therefore adds a request-side compaction pass:
 
-For a 200K or 1M window that is 85% full. For a 100K window it is 84K, and for a
-32K window it is 16K. An unknown window never triggers automatic compaction. The
-runner checks the estimate before every step; a background summary starts 60K
-tokens before the ceiling. If the provider still rejects a request as too long,
-the overflow retry aims at 85% of the rejected size, then 70%, 50%, and 35%.
+1. It estimates the complete prompt, including system instructions, tools, and
+   the response protocol, using a conservative 3.5 characters per token.
+2. At **95% of the selected model's context window**, it chooses the live free
+   model with the largest context window (up to 1M tokens; the active model
+   wins a tie) and summarizes the oldest complete turns.
+3. The summary replaces those turns. System/developer instructions and recent
+   turns stay in order, and the reconstructed prompt is sent to the originally
+   requested model.
+4. If the summary input is larger than the summarizer's window, it is split at
+   paragraph or line boundaries and summarized in chunks, then the partial
+   summaries are summarized again. Nothing is truncated or silently dropped.
+   If the provider still reports overflow, the chunk budget is halved and the
+   pass retries.
+5. If no older complete turn can be removed (for example, one huge user
+   message), or compaction cannot finish, the original prompt is attempted. A
+   real provider overflow is returned to the client as HTTP `400` with code
+   `context_length_exceeded` instead of a misleading generic `502`.
 
-This mechanism operates on OpenCode session history. The bridge keeps that
-history to one flattened user prompt per request: Pi's system prompt, tool
-schemas, and full conversation. OpenCode therefore never sees Pi's earlier
-turns as prior messages and cannot build a cross-request checkpoint. Automatic
-compaction cannot shrink Pi's accumulated transcript, and a summary produced
-inside a bridge session is discarded with that session. Very long Pi
-conversations can eventually reach the provider's context limit; start a new Pi
-session (or let Pi's own context management handle it) before that point. The
-bridge deliberately does not fake a longer OpenCode history or reuse sessions,
-because either would duplicate messages and break concurrent requests.
+This is a simulated compaction at the bridge boundary, not a reused OpenCode
+session. It does not duplicate history or couple concurrent requests.
 
 ## Live model discovery
 
@@ -304,6 +318,16 @@ exactly the levels OpenCode advertises. Models without variants stay `off`-only.
 OpenCode selects reasoning through `Model.Ref.variant`. The bridge uses the same
 exact variant for `reasoning_effort` on `session.generate`, so both controls and
 the bridge agree.
+
+Every live variant is also exposed as a fixed-thinking alias:
+`<model-id>-<effort>`. For example, a model with `low`, `high`, and `max`
+variants appears as `deepseek-v4.1-flash-free-low`,
+`deepseek-v4.1-flash-free-high`, and `deepseek-v4.1-flash-free-max`. Selecting
+an alias routes to the base model and forces that exact effort; a conflicting
+`reasoning_effort` is ignored with a warning. Aliases are recomputed from the
+live catalog on every list/retrieve/request, never hard-coded, and an alias
+never shadows a real model ID. The alias itself advertises `reasoning: false`
+so a client does not layer another thinking picker on top of it.
 
 Use Pi's normal controls:
 
@@ -800,7 +824,9 @@ The bridge implements the parts of the OpenAI Chat Completions schema that
 client libraries and gateways commonly rely on:
 
 - `GET /v1/models` and `GET /v1/models/{model}`. Models returned by retrieve use
-  the same metadata as the list.
+  the same metadata as the list. The list includes live base models and their
+  generated fixed-thinking aliases; an alias carries an `alias` object with its
+  base model and forced level.
 - llama.cpp router discovery fields on every model (`status.value`,
   `architecture`, `meta`, and `reasoning`) plus `GET /props` and `GET /v1/props`.
   This is what lets Pi's built-in llama.cpp provider discover the bridge with
@@ -821,6 +847,9 @@ client libraries and gateways commonly rely on:
   supported and other values return `400 unsupported_parameter`.
 - Rate limits return `429` with `Retry-After: 15` and OpenAI error code
   `rate_limit_exceeded`.
+- Provider context overflow returns `400` with code `context_length_exceeded`
+  after the bridge-side compaction attempt. During the startup session sweep,
+  chat requests return `503 bridge_starting` with `Retry-After: 1`.
 
 Unsupported OpenAI features such as images, audio, logprobs, and parallel
 choices are rejected or ignored rather than silently misbehaving. The model
@@ -1088,10 +1117,11 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 ## Verified tests
 
-Tool-call tests were run on 2026-11-21. Thinking-level, XML/DSML recovery, and
-zero-touch discovery tests were repeated on 2026-11-27 against bridge 2.7.1 and
-Pi 1.6.1. The same run verified the live `llama.cpp` thinking-level override and
-the startup session sweep. OpenAI SDK and persistence tests were run on
+Tool-call tests were run on 2026-11-21. Thinking-level, XML/DSML recovery,
+zero-touch discovery, fixed-thinking aliases, startup gating, 95% compaction,
+and overflow mapping were repeated on 2026-11-27 against bridge 2.8.0 and Pi
+1.6.1. The same run verified the live `llama.cpp` thinking-level override and
+the ledger-based session sweep. OpenAI SDK and persistence tests were run on
 2026-11-27 against bridge 2.4.0.
 
 ### Live catalog and health
@@ -1100,7 +1130,7 @@ the startup session sweep. OpenAI SDK and persistence tests were run on
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.7.1","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.8.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -1116,13 +1146,16 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passes 44/44, including mock-OpenCode integration tests that prove a
+`npm test` passes 62/62, including mock-OpenCode integration tests that prove a
 free-tier `429` triggers one `ouc hop`, a fresh session, and a successful retry,
 then returns `429` with `Retry-After` during the rotation cooldown. Another
 integration test proves `reasoning_effort: "medium"` is clamped to the live
-`high` variant instead of returning `400`. The zero-touch test proves Pi's
-llama.cpp catalog fields, `/props` authentication, thinking-toggle translation,
-and streaming plus non-streaming DSML recovery.
+`high` variant instead of returning `400`. The newer tests cover ledger-based
+session ownership, the startup request gate, generated thinking-level aliases,
+95% summarization with the largest live model, and overflow-to-`400` mapping.
+The zero-touch test proves Pi's llama.cpp catalog fields, `/props`
+authentication, thinking-toggle translation, and streaming plus non-streaming
+DSML recovery.
 
 ### Startup and persistence
 
@@ -1342,7 +1375,8 @@ The bridge uses only Node.js built-ins (`node:http`, `node:fs`, `node:crypto`,
 Contributions are welcome. Please keep the project dependency-free and preserve
 the live-only catalog rule:
 
-1. Never add a hard-coded model list, alias table, or stale fallback.
+1. Never add a hard-coded model list or stale fallback. Aliases must be derived
+   from the live variants on every request, never stored in a table.
 2. Keep tool execution in Pi. The bridge is inference-only.
 3. Run the syntax check and unit tests before opening a pull request:
 

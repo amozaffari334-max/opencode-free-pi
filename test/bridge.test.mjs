@@ -33,14 +33,17 @@ function json(response, status, body) {
   response.end(text);
 }
 
-async function waitForBridge(port, key) {
+async function waitForBridge(port, key, { ready = true } = {}) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, {
         headers: { authorization: `Bearer ${key}` },
         signal: AbortSignal.timeout(500),
       });
-      if (response.ok) return await response.json();
+      if (response.ok) {
+        const health = await response.json();
+        if (!ready || health.startup?.complete === true) return health;
+      }
     } catch {
       // The bridge is still starting.
     }
@@ -69,6 +72,18 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
   const created = [];
   const deleted = [];
   const generated = [];
+  const bridgeId = "test-bridge-owner-0123456789";
+  fs.writeFileSync(
+    path.join(agentDir, "opencode-free-bridge-id"),
+    `${bridgeId}\n`,
+  );
+  fs.writeFileSync(
+    path.join(agentDir, "opencode-free-sessions.json"),
+    JSON.stringify({
+      version: 1,
+      sessions: ["ses_stale-session", "ses_user-session"],
+    }) + "\n",
+  );
   let catalog = [
     {
       providerID: "opencode",
@@ -88,21 +103,34 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
     if (url.pathname === "/api/model") {
       return json(response, 200, { data: catalog });
     }
-    if (url.pathname === "/api/session" && request.method === "GET") {
-      return json(response, 200, {
-        data: [
-          {
-            id: "stale-session",
+    const sessionGetMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+    if (sessionGetMatch && request.method === "GET") {
+      const id = sessionGetMatch[1];
+      if (id === "ses_stale-session") {
+        return json(response, 200, {
+          data: {
+            id,
             title: "Pi bridge inference",
-            location: { directory: projectDir },
+            metadata: {
+              "opencode-free": { kind: "inference", owner: bridgeId },
+            },
           },
-          {
-            id: "user-session",
+        });
+      }
+      if (id === "ses_user-session") {
+        // Even if the ledger is polluted, a different owner marker must block
+        // deletion of a real user session.
+        return json(response, 200, {
+          data: {
+            id,
             title: "my own work",
-            location: { directory: projectDir },
+            metadata: {
+              "opencode-free": { kind: "inference", owner: "someone-else" },
+            },
           },
-        ],
-      });
+        });
+      }
+      return json(response, 404, { message: "session not found" });
     }
     if (url.pathname === "/api/session" && request.method === "POST") {
       const id = `session-${created.length + 1}`;
@@ -236,11 +264,11 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
     assert.equal(chat.status, 200, JSON.stringify(body));
     assert.equal(body.choices[0].message.content, "ROTATED_OK");
     assert.deepEqual(created, ["session-1", "session-2"]);
-    for (let attempt = 0; attempt < 50 && !deleted.includes("stale-session"); attempt += 1) {
+    for (let attempt = 0; attempt < 50 && !deleted.includes("ses_stale-session"); attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    assert.ok(deleted.includes("stale-session"), "startup cleanup deletes leftover bridge sessions");
-    assert.ok(!deleted.includes("user-session"), "startup cleanup leaves other sessions alone");
+    assert.ok(deleted.includes("ses_stale-session"), "startup cleanup deletes leftover bridge sessions");
+    assert.ok(!deleted.includes("ses_user-session"), "startup cleanup leaves other sessions alone");
     assert.ok(deleted.includes("session-1"), "request cleanup deletes its session");
     assert.deepEqual(generated, ["session-1", "session-2"]);
     assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
@@ -418,6 +446,649 @@ test("a standard reasoning_effort clamps to the nearest live variant", { timeout
     const unknownBody = await unknown.json();
     assert.equal(unknownBody.error.code, "unsupported_thinking_level");
     assert.equal(sessionCreates.length, 1);
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test("fixed-thinking aliases route to the base model and force the live effort", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-alias-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+  const sessionCreates = [];
+  const generates = [];
+
+  fs.mkdirSync(agentDir, { recursive: true });
+  const catalog = [
+    {
+      providerID: "opencode",
+      modelID: "mock-reasoner-free",
+      name: "Mock Reasoner",
+      cost: [],
+      limit: { context: 200000, output: 32000 },
+      variants: [
+        { id: "low", settings: { reasoningEffort: "low" } },
+        { id: "high", settings: { reasoningEffort: "high" } },
+        { id: "max", settings: { reasoningEffort: "max" } },
+      ],
+    },
+  ];
+
+  const mock = http.createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    request.on("end", () => {
+      const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/api/info") {
+        return json(response, 200, { data: { ok: true } });
+      }
+      if (url.pathname === "/api/model") {
+        return json(response, 200, { data: catalog });
+      }
+      if (url.pathname === "/api/session" && request.method === "POST") {
+        sessionCreates.push(JSON.parse(raw || "{}"));
+        return json(response, 200, { data: { id: "alias-session" } });
+      }
+      const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+      if (sessionMatch && request.method === "DELETE") {
+        return json(response, 200, { data: {} });
+      }
+      const generateMatch = /^\/api\/session\/([^/]+)\/generate$/.exec(url.pathname);
+      if (generateMatch && request.method === "POST") {
+        generates.push(JSON.parse(raw || "{}"));
+        return json(response, 200, {
+          data: {
+            text: '{"type":"final","text":"ALIAS_OK"}',
+            tokens: { input: 10, output: 3 },
+          },
+        });
+      }
+      return json(response, 404, { message: `no route ${request.method} ${url.pathname}` });
+    });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_ROTATE_ON_429: "0",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await waitForBridge(bridgePort, key);
+
+    const listed = await fetch(`http://127.0.0.1:${bridgePort}/v1/models`, {
+      headers: { authorization: `Bearer ${key}` },
+    }).then((response) => response.json());
+    assert.deepEqual(
+      listed.data.map((model) => model.id),
+      [
+        "mock-reasoner-free",
+        "mock-reasoner-free-low",
+        "mock-reasoner-free-high",
+        "mock-reasoner-free-max",
+      ],
+    );
+    const high = listed.data.find((model) => model.id === "mock-reasoner-free-high");
+    assert.equal(high.alias.model, "mock-reasoner-free");
+    assert.equal(high.alias.level, "high");
+    assert.equal(high.reasoning, false);
+
+    const retrieved = await fetch(
+      `http://127.0.0.1:${bridgePort}/v1/models/mock-reasoner-free-max`,
+      { headers: { authorization: `Bearer ${key}` } },
+    ).then((response) => response.json());
+    assert.equal(retrieved.id, "mock-reasoner-free-max");
+    assert.equal(retrieved.alias.level, "max");
+
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-reasoner-free-high",
+        messages: [{ role: "user", content: "Say ALIAS_OK" }],
+        reasoning_effort: "low",
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200, JSON.stringify(body));
+    assert.equal(body.choices[0].message.content, "ALIAS_OK");
+    assert.equal(body.model, "mock-reasoner-free-high");
+    assert.equal(sessionCreates.length, 1);
+    assert.equal(sessionCreates[0].model.id, "mock-reasoner-free");
+    assert.equal(sessionCreates[0].model.variant, "high");
+    assert.equal(generates.length, 1);
+    assert.equal(generates[0].reasoning_effort, "high");
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test("95% context usage compacts old turns with the largest live model", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-compact-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+  const sessionCreates = [];
+  const summaryGenerates = [];
+  const mainGenerates = [];
+
+  fs.mkdirSync(agentDir, { recursive: true });
+  const catalog = [
+    {
+      providerID: "opencode",
+      modelID: "small-active-free",
+      name: "Small Active",
+      cost: [],
+      limit: { context: 10000, output: 1000 },
+      variants: [],
+    },
+    {
+      providerID: "opencode",
+      modelID: "large-summarizer-free",
+      name: "Large Summarizer",
+      cost: [],
+      limit: { context: 1000000, output: 65536 },
+      variants: [],
+    },
+  ];
+
+  const mock = http.createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    request.on("end", () => {
+      const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/api/info") {
+        return json(response, 200, { data: { ok: true } });
+      }
+      if (url.pathname === "/api/model") {
+        return json(response, 200, { data: catalog });
+      }
+      if (url.pathname === "/api/session" && request.method === "POST") {
+        sessionCreates.push(JSON.parse(raw || "{}"));
+        return json(response, 200, {
+          data: { id: `compact-session-${sessionCreates.length}` },
+        });
+      }
+      const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+      if (sessionMatch && request.method === "DELETE") {
+        return json(response, 200, { data: {} });
+      }
+      const generateMatch = /^\/api\/session\/([^/]+)\/generate$/.exec(url.pathname);
+      if (generateMatch && request.method === "POST") {
+        const payload = JSON.parse(raw || "{}");
+        if (String(payload.prompt).includes("You are the compaction model")) {
+          summaryGenerates.push(payload);
+          return json(response, 200, {
+            data: {
+              text: "SUMMARY_MARKER: the earlier work is preserved here.",
+              tokens: { input: 100, output: 20 },
+            },
+          });
+        }
+        mainGenerates.push(payload);
+        return json(response, 200, {
+          data: {
+            text: '{"type":"final","text":"COMPACTED_OK"}',
+            tokens: { input: 100, output: 3 },
+          },
+        });
+      }
+      return json(response, 404, { message: `no route ${request.method} ${url.pathname}` });
+    });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_ROTATE_ON_429: "0",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await waitForBridge(bridgePort, key);
+    const oldUser = `OLD_USER_MARKER ${"u".repeat(40000)}`;
+    const oldAssistant = `OLD_ASSISTANT_MARKER ${"a".repeat(40000)}`;
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "small-active-free",
+        messages: [
+          { role: "system", content: "Keep the coding constraints." },
+          { role: "user", content: oldUser },
+          { role: "assistant", content: oldAssistant },
+          { role: "user", content: "RECENT_MARKER: continue the work." },
+        ],
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200, JSON.stringify(body));
+    assert.equal(body.choices[0].message.content, "COMPACTED_OK");
+
+    assert.equal(sessionCreates.length, 2);
+    assert.equal(sessionCreates[0].model.id, "large-summarizer-free");
+    assert.equal(sessionCreates[1].model.id, "small-active-free");
+    assert.equal(summaryGenerates.length, 1);
+    assert.match(summaryGenerates[0].prompt, /OLD_USER_MARKER/);
+    assert.match(summaryGenerates[0].prompt, /OLD_ASSISTANT_MARKER/);
+
+    assert.equal(mainGenerates.length, 1);
+    const mainPrompt = mainGenerates[0].prompt;
+    assert.match(mainPrompt, /SUMMARY_MARKER/);
+    assert.match(mainPrompt, /\[Bridge auto-compaction summary/);
+    assert.match(mainPrompt, /RECENT_MARKER/);
+    assert.match(mainPrompt, /Keep the coding constraints\./);
+    assert.doesNotMatch(mainPrompt, /OLD_USER_MARKER/);
+    assert.doesNotMatch(mainPrompt, /OLD_ASSISTANT_MARKER/);
+    assert.ok(
+      mainPrompt.length < oldUser.length + oldAssistant.length,
+      "compacted prompt must be smaller than the summarized old turns",
+    );
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test("chat requests wait for the startup session sweep before creating sessions", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-gate-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+  const sessionCreates = [];
+  const bridgeId = "gate-test-owner-0123456789";
+  let releaseCleanup;
+  let cleanupStarted = false;
+
+  fs.mkdirSync(agentDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(agentDir, "opencode-free-bridge-id"),
+    `${bridgeId}\n`,
+  );
+  fs.writeFileSync(
+    path.join(agentDir, "opencode-free-sessions.json"),
+    JSON.stringify({ version: 1, sessions: ["ses_slow-stale-session"] }) + "\n",
+  );
+
+  const catalog = [
+    {
+      providerID: "opencode",
+      modelID: "mock-free",
+      name: "Mock Free",
+      cost: [],
+      limit: { context: 4096, output: 1024 },
+      variants: [],
+    },
+  ];
+  const mock = http.createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => {
+      raw += chunk.toString();
+    });
+    request.on("end", async () => {
+      const url = new URL(request.url, "http://localhost");
+      if (url.pathname === "/api/info") {
+        return json(response, 200, { data: { ok: true } });
+      }
+      if (url.pathname === "/api/model") {
+        return json(response, 200, { data: catalog });
+      }
+      if (
+        url.pathname === "/api/session/ses_slow-stale-session" &&
+        request.method === "GET"
+      ) {
+        cleanupStarted = true;
+        await new Promise((resolve) => {
+          releaseCleanup = resolve;
+        });
+        return json(response, 200, {
+          data: {
+            id: "ses_slow-stale-session",
+            metadata: {
+              "opencode-free": { kind: "inference", owner: bridgeId },
+            },
+          },
+        });
+      }
+      if (
+        url.pathname === "/api/session/ses_slow-stale-session" &&
+        request.method === "DELETE"
+      ) {
+        return json(response, 200, { data: {} });
+      }
+      if (url.pathname === "/api/session" && request.method === "POST") {
+        sessionCreates.push(JSON.parse(raw || "{}"));
+        return json(response, 200, { data: { id: "gate-session" } });
+      }
+      const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+      if (sessionMatch && request.method === "DELETE") {
+        return json(response, 200, { data: {} });
+      }
+      const generateMatch = /^\/api\/session\/([^/]+)\/generate$/.exec(url.pathname);
+      if (generateMatch && request.method === "POST") {
+        return json(response, 200, {
+          data: {
+            text: '{"type":"final","text":"GATE_OK"}',
+            tokens: { input: 10, output: 3 },
+          },
+        });
+      }
+      return json(response, 404, { message: `no route ${request.method} ${url.pathname}` });
+    });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_ROTATE_ON_429: "0",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    const starting = await waitForBridge(bridgePort, key, { ready: false });
+    assert.equal(starting.startup.complete, false);
+
+    for (let attempt = 0; attempt < 50 && !cleanupStarted; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(cleanupStarted, "startup cleanup should be in progress");
+
+    const blocked = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "Say GATE_OK" }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(blocked.status, 503);
+    assert.equal(blocked.headers.get("retry-after"), "1");
+    const blockedBody = await blocked.json();
+    assert.equal(blockedBody.error.code, "bridge_starting");
+    assert.equal(sessionCreates.length, 0);
+
+    releaseCleanup();
+    await waitForBridge(bridgePort, key);
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "Say GATE_OK" }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200, JSON.stringify(body));
+    assert.equal(body.choices[0].message.content, "GATE_OK");
+    assert.equal(sessionCreates.length, 1);
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    if (releaseCleanup) releaseCleanup();
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test("OpenCode context overflow becomes HTTP 400 context_length_exceeded", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-overflow-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+
+  fs.mkdirSync(agentDir, { recursive: true });
+  const catalog = [
+    {
+      providerID: "opencode",
+      modelID: "mock-overflow-free",
+      name: "Mock Overflow",
+      cost: [],
+      limit: { context: 128000, output: 8192 },
+      variants: [],
+    },
+  ];
+  const mock = http.createServer((request, response) => {
+    request.resume();
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname === "/api/info") {
+      return json(response, 200, { data: { ok: true } });
+    }
+    if (url.pathname === "/api/model") {
+      return json(response, 200, { data: catalog });
+    }
+    if (url.pathname === "/api/session" && request.method === "POST") {
+      return json(response, 200, { data: { id: "overflow-session" } });
+    }
+    const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+    if (sessionMatch && request.method === "DELETE") {
+      return json(response, 200, { data: {} });
+    }
+    const generateMatch = /^\/api\/session\/([^/]+)\/generate$/.exec(url.pathname);
+    if (generateMatch && request.method === "POST") {
+      return json(response, 503, {
+        message: "prompt is too long: maximum context length exceeded",
+      });
+    }
+    return json(response, 404, { message: `no route ${request.method} ${url.pathname}` });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_ROTATE_ON_429: "0",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await waitForBridge(bridgePort, key);
+    const chat = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-overflow-free",
+        messages: [{ role: "user", content: "This request overflows." }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 400, JSON.stringify(body));
+    assert.equal(body.error.code, "context_length_exceeded");
+    assert.equal(body.error.type, "invalid_request_error");
+    assert.match(body.error.message, /maximum context length/i);
+    assert.doesNotMatch(body.error.message, /Ensure the OpenCode background service/);
   } catch (error) {
     if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
     try {

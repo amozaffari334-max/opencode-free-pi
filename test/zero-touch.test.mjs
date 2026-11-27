@@ -167,7 +167,17 @@ test(
       });
       assert.equal(modelsResponse.status, 200);
       const modelsBody = await modelsResponse.json();
-      assert.equal(modelsBody.data.length, 2);
+      assert.equal(modelsBody.data.length, 5);
+      assert.deepEqual(
+        modelsBody.data
+          .filter((model) => model.alias)
+          .map((model) => model.id),
+        [
+          "mock-reasoner-free-low",
+          "mock-reasoner-free-high",
+          "mock-reasoner-free-max",
+        ],
+      );
 
       const reasoner = modelsBody.data.find((model) => model.id === "mock-reasoner-free");
       const plain = modelsBody.data.find((model) => model.id === "plain-free");

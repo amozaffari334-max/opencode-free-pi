@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-11-27
+
+### Added
+
+- Fixed-thinking model aliases generated from every live OpenCode variant. For
+  example, `deepseek-v4.1-flash-free-high` routes to the base model and forces
+  `reasoning_effort: "high"`. Aliases appear in `/v1/models`, retrieve through
+  `/v1/models/{id}`, never shadow a real catalog ID, and are recomputed on every
+  request instead of being hard-coded.
+- Bridge-side simulated compaction at 95% estimated context usage. The oldest
+  complete turns are summarized by the live free model with the largest context
+  window, then replaced by the summary and sent as a reconstructed prompt.
+  Oversized summary input is split at natural boundaries and recursively
+  summarized; provider overflow during summarization halves the chunk budget and
+  retries. No old message is truncated or silently dropped.
+- Startup request gate and durable session-ownership ledger. Session IDs are
+  generated and persisted before creation, tagged with bridge metadata, and
+  swept on startup only after fetching and verifying that metadata. Inference
+  requests return `503 bridge_starting` until the sweep finishes.
+
+### Fixed
+
+- Provider context overflow now returns HTTP `400` with code
+  `context_length_exceeded` instead of a misleading HTTP `502` that told users
+  to restart the OpenCode service.
+- Startup cleanup no longer selects sessions by the title
+  `Pi bridge inference`. A real user session cannot be deleted even if its title,
+  directory, or project happens to match an inference session.
+
+### Changed
+
+- Bridge version `2.8.0`.
+- Documented the alias routing and bridge-side compaction behavior, and replaced
+  the warning that long Pi conversations could not be compacted.
+
 ## [2.7.1] - 2026-11-27
 
 ### Added

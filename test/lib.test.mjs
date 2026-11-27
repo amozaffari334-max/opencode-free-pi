@@ -11,14 +11,20 @@ import {
   bearerToken,
   bridgeProjectConfig,
   buildPrompt,
+  contextOverflowMessage,
   discoverModels,
+  estimateMessagesTokens,
+  estimateTextTokens,
   fetchModels,
+  findCompactionCut,
   formatServerError,
   isAuthorized,
+  isContextOverflowError,
   isFreeModel,
   isRateLimitError,
   isReasoningRejection,
   mapToolName,
+  modelAliasEntries,
   modelVariants,
   normalizeThinkingLevel,
   parseModelOutput,
@@ -26,7 +32,10 @@ import {
   resolveVariant,
   resolveVariantWithFallback,
   responseFormatInstruction,
+  selectSummarizerModel,
+  splitTextByTokenBudget,
   thinkingLevelMapForModel,
+  toOpenAIAliasModel,
   toOpenAIModel,
   toPiModel,
   variantForLevel,
@@ -861,5 +870,133 @@ test("buildPrompt adds a response format instruction only when requested", () =>
   assert.ok(
     json.indexOf("<pi_response_format>") <
       json.indexOf('<pi_response_protocol>\nRespond with exactly ONE JSON object'),
+  );
+});
+
+test("modelAliasEntries derives fixed-thinking aliases from live variants", () => {
+  const model = {
+    modelID: "deepseek-v4.1-flash-free",
+    variants: [
+      { id: "low", settings: { reasoningEffort: "low" } },
+      { id: "HIGH", settings: { reasoningEffort: "HIGH" } },
+      { id: "off", settings: { reasoningEffort: "none" } },
+      { id: "duplicate", settings: { reasoningEffort: "high" } },
+      { settings: {} },
+    ],
+  };
+  assert.deepEqual(modelAliasEntries(model), [
+    { id: "deepseek-v4.1-flash-free-low", level: "low", suffix: "low" },
+    { id: "deepseek-v4.1-flash-free-high", level: "high", suffix: "high" },
+    { id: "deepseek-v4.1-flash-free-off", level: "off", suffix: "off" },
+  ]);
+  assert.deepEqual(modelAliasEntries({ modelID: "plain-free" }), []);
+  assert.deepEqual(modelAliasEntries({}), []);
+});
+
+test("toOpenAIAliasModel advertises a fixed level that clients must not override", () => {
+  const model = {
+    providerID: "opencode",
+    modelID: "deepseek-v4.1-flash-free",
+    name: "DeepSeek Flash",
+    limit: { context: 1048576, output: 65536 },
+    variants: variants("low", "high"),
+  };
+  const alias = { id: "deepseek-v4.1-flash-free-high", level: "high", suffix: "high" };
+  const record = toOpenAIAliasModel(model, alias, 123);
+  assert.equal(record.id, alias.id);
+  assert.equal(record.object, "model");
+  assert.equal(record.name, "DeepSeek Flash (high)");
+  assert.equal(record.reasoning, false);
+  assert.equal(record.context_window, 1048576);
+  assert.deepEqual(record.alias, { model: "deepseek-v4.1-flash-free", level: "high" });
+});
+
+test("token estimates and chunking never discard or truncate text", () => {
+  assert.equal(estimateTextTokens(""), 0);
+  assert.equal(estimateTextTokens(null), 0);
+  assert.equal(estimateTextTokens("1234567"), 2);
+  assert.equal(estimateMessagesTokens([]), 0);
+  assert.ok(
+    estimateMessagesTokens([
+      { role: "system", content: "instructions" },
+      { role: "user", content: "hello" },
+    ]) > estimateTextTokens("instructions") + estimateTextTokens("hello"),
+  );
+
+  const text = Array.from({ length: 500 }, (_, index) => `line ${index}`).join("\n");
+  const chunks = splitTextByTokenBudget(text, 100);
+  assert.ok(chunks.length > 1);
+  assert.equal(chunks.join(""), text);
+  for (const chunk of chunks) {
+    assert.ok(estimateTextTokens(chunk) <= 100);
+  }
+  assert.deepEqual(splitTextByTokenBudget("short", 100), ["short"]);
+});
+
+test("selectSummarizerModel chooses the live model with the largest context window", () => {
+  const small = { modelID: "small-free", limit: { context: 32000 } };
+  const large = { modelID: "large-free", limit: { context: 1000000 } };
+  const medium = { modelID: "medium-free", limit: { context: 262144 } };
+  assert.equal(selectSummarizerModel([small, medium, large], small), large);
+  assert.equal(selectSummarizerModel([small, medium], large), large);
+  assert.equal(
+    selectSummarizerModel([small, medium], medium),
+    medium,
+    "the active model wins an exact tie",
+  );
+  assert.equal(selectSummarizerModel([], small), small);
+  assert.equal(selectSummarizerModel([], null), null);
+});
+
+test("findCompactionCut keeps recent turns and returns null for one oversized prompt", () => {
+  const oldUser = { role: "user", content: "OLD ".repeat(4000) };
+  const oldAssistant = { role: "assistant", content: "ANSWER ".repeat(4000) };
+  const messages = [
+    { role: "system", content: "System constraints." },
+    oldUser,
+    oldAssistant,
+    { role: "user", content: "Recent request." },
+  ];
+  const cut = findCompactionCut(messages, [], {
+    contextWindow: 10000,
+    targetRatio: 0.6,
+  });
+  assert.equal(cut, 3);
+
+  const oversizedUser = {
+    role: "user",
+    content: "x".repeat(100000),
+  };
+  assert.equal(
+    findCompactionCut([{ role: "system", content: "sys" }, oversizedUser], [], {
+      contextWindow: 10000,
+      targetRatio: 0.6,
+    }),
+    null,
+  );
+  assert.equal(findCompactionCut([], [], { contextWindow: 10000 }), null);
+});
+
+test("isContextOverflowError maps overflow without mislabeling rate limits", () => {
+  assert.equal(
+    isContextOverflowError({ message: "prompt is too long: maximum context length exceeded" }),
+    true,
+  );
+  assert.equal(
+    isContextOverflowError({ message: "reduce the length of the messages" }),
+    true,
+  );
+  assert.equal(
+    isContextOverflowError({ message: "Free usage limit reached; too many requests" }),
+    false,
+  );
+  assert.equal(isContextOverflowError(null), false);
+  assert.match(
+    contextOverflowMessage({ message: "context window exceeded" }),
+    /context window exceeded/,
+  );
+  assert.equal(
+    contextOverflowMessage(null),
+    "The request exceeds the model's context window.",
   );
 });

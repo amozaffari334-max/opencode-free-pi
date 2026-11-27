@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.7.1";
+export const BRIDGE_VERSION = "2.8.0";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -358,6 +358,67 @@ export function variantLabels(model) {
 }
 
 /**
+ * Dynamically derive fixed-thinking aliases from a live OpenCode model.
+ *
+ * Aliases are additive: the base model remains available with its normal
+ * variants. A client that cannot render a thinking-level picker can instead
+ * choose `deepseek-v4.1-flash-free-high`, and the bridge fixes the effort for
+ * that request.
+ *
+ * The suffix is the variant's actual reasoning effort, not a hard-coded model
+ * name, so this follows the live catalog on every call. Explicit `none`/`off`
+ * variants become `-off`; duplicate efforts and empty suffixes are skipped.
+ */
+export function modelAliasEntries(model) {
+  const baseId = String(model?.modelID || model?.id || "").trim();
+  if (!baseId) return [];
+
+  const aliases = [];
+  const seen = new Set();
+  for (const variant of modelVariants(model)) {
+    let level = variantEffort(variant);
+    if (level === "none") level = "off";
+    if (!level) continue;
+
+    const suffix = String(level)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (!suffix || seen.has(suffix)) continue;
+
+    const id = `${baseId}-${suffix}`;
+    if (id === baseId) continue;
+    seen.add(suffix);
+    aliases.push({ id, level, suffix });
+  }
+  return aliases;
+}
+
+/**
+ * OpenAI `/v1/models` record for a fixed-thinking alias.
+ *
+ * The alias advertises `reasoning: false` because the level is already encoded
+ * in the model ID. Clients must not add another thinking picker on top of it.
+ */
+export function toOpenAIAliasModel(model, alias, created = 0) {
+  const base = toPiModel(model);
+  return {
+    ...toOpenAIModel(
+      {
+        ...base,
+        id: alias.id,
+        name: `${base.name} (${alias.level})`,
+        reasoning: false,
+        thinkingLevelMap: allNullThinkingLevelMap(),
+      },
+      created,
+    ),
+    alias: { model: base.id, level: alias.level },
+  };
+}
+
+/**
  * Convert an OpenCode model record into Pi's ProviderChatModelConfig shape.
  *
  * The bridge speaks text-only Chat Completions: OpenCode's generate endpoint
@@ -478,8 +539,11 @@ export function responseFormatInstruction(responseFormat) {
  * reflect the catalog the local OpenCode server is serving right now. Throws
  * when the service descriptor or catalog is unavailable so callers can surface
  * the real error instead of registering stale model IDs.
+ *
+ * Returns the raw OpenCode records because alias generation and summarizer
+ * selection need the live `variants` and `limit` fields.
  */
-export async function discoverModels({ service: providedService, waitMs: waitOverride } = {}) {
+export async function discoverFreeModels({ service: providedService, waitMs: waitOverride } = {}) {
   const service = providedService || readService();
   // A cold OpenCode service can briefly report a catalog with no free models
   // (or no cost data yet). Keep polling for a usable free-model list so the
@@ -490,10 +554,15 @@ export async function discoverModels({ service: providedService, waitMs: waitOve
   const deadline = Date.now() + (Number.isFinite(waitMs) ? Math.max(0, waitMs) : 15000);
   for (;;) {
     const catalog = await fetchModels(service);
-    const models = catalog.filter(isFreeModel).map(toPiModel);
+    const models = catalog.filter(isFreeModel);
     if (models.length > 0 || Date.now() >= deadline) return models;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+}
+
+/** Discover free models in Pi's ProviderChatModelConfig shape. */
+export async function discoverModels(options = {}) {
+  return (await discoverFreeModels(options)).map(toPiModel);
 }
 
 /** Convert OpenCode token usage into OpenAI usage fields. */
@@ -516,7 +585,7 @@ export function toOpenAIUsage(tokens) {
   };
 }
 
-function contentToText(content) {
+export function contentToText(content) {
   if (content === null || content === undefined) return "";
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -664,6 +733,141 @@ Example final answer:
 
 Now produce the next JSON object.
 </pi_response_protocol>`;
+}
+
+/** Context-usage threshold that triggers bridge-side compaction. */
+export const COMPACTION_THRESHOLD = 0.95;
+/** Target usage after replacing old turns with a summary. */
+export const COMPACTION_TARGET_RATIO = 0.6;
+
+// No tokenizer dependency is available in the zero-dependency bridge. 3.5
+// characters per token is deliberately conservative for English and code.
+const TOKEN_ESTIMATE_CHARS = 3.5;
+
+/** Cheap, provider-independent token estimate for prompts and summaries. */
+export function estimateTextTokens(value) {
+  if (value === null || value === undefined) return 0;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text ? Math.ceil(text.length / TOKEN_ESTIMATE_CHARS) : 0;
+}
+
+/** Token estimate for an OpenAI-style message list, including per-message overhead. */
+export function estimateMessagesTokens(messages) {
+  return (Array.isArray(messages) ? messages : []).reduce(
+    (total, message) => total + estimateTextTokens(message) + 4,
+    0,
+  );
+}
+
+/**
+ * Pick the live free model with the largest context window for summarization.
+ *
+ * This directly addresses the summarization context paradox: the active model
+ * may be too small to summarize its own overflow, so the bridge uses the
+ * largest window actually present in OpenCode's catalog instead of assuming a
+ * fixed model name.
+ */
+export function selectSummarizerModel(models, activeModel) {
+  const candidates = (Array.isArray(models) ? models : []).filter(
+    (model) => Number(model?.limit?.context) > 0,
+  );
+  if (candidates.length === 0) return activeModel || null;
+
+  candidates.sort(
+    (left, right) => Number(right.limit.context) - Number(left.limit.context),
+  );
+  const best = candidates[0];
+  const activeContext = Number(activeModel?.limit?.context) || 0;
+  if (activeModel && activeContext >= Number(best.limit.context)) return activeModel;
+  return best;
+}
+
+/**
+ * Find a safe boundary for replacing old turns with a summary.
+ *
+ * Only user-message boundaries are considered so a tool call and its result
+ * are never split. The earliest boundary whose remaining prompt fits the
+ * post-compaction target (plus a reserve for the summary) wins, preserving as
+ * much recent context as possible. Returns null when there is no old turn to
+ * summarize, e.g. a single oversized prompt.
+ */
+export function findCompactionCut(messages, tools, options = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const contextWindow = Number(options.contextWindow) || 0;
+  if (contextWindow <= 0 || list.length < 2) return null;
+
+  const targetRatio = Number(options.targetRatio) || COMPACTION_TARGET_RATIO;
+  const targetTokens = Math.floor(contextWindow * targetRatio);
+  const summaryReserve = Math.max(
+    512,
+    Math.min(4000, Math.floor(contextWindow * 0.03)),
+  );
+  const systemMessages = list.filter(
+    (message) => message?.role === "system" || message?.role === "developer",
+  );
+
+  for (let cut = 1; cut < list.length; cut += 1) {
+    if (list[cut]?.role !== "user") continue;
+    const oldConversation = list
+      .slice(0, cut)
+      .filter(
+        (message) =>
+          message?.role !== "system" && message?.role !== "developer",
+      );
+    if (oldConversation.length === 0) continue;
+
+    const suffix = list
+      .slice(cut)
+      .filter(
+        (message) =>
+          message?.role !== "system" && message?.role !== "developer",
+      );
+    const prompt = buildPrompt([...systemMessages, ...suffix], tools, {
+      responseFormat: options.responseFormat,
+    });
+    if (estimateTextTokens(prompt) + summaryReserve <= targetTokens) {
+      return cut;
+    }
+  }
+  return null;
+}
+
+/**
+ * Split text into chunks that fit a token budget, preferring paragraph/line
+ * boundaries. Used only to summarize an oversized transcript in pieces; no
+ * content is discarded.
+ */
+export function splitTextByTokenBudget(text, maxTokens) {
+  const value = String(text ?? "");
+  const budget = Math.max(1, Math.floor(Number(maxTokens) || 0));
+  const size = Math.max(1, Math.floor(budget * TOKEN_ESTIMATE_CHARS));
+  if (value.length <= size) return [value];
+
+  const chunks = [];
+  let start = 0;
+  while (start < value.length) {
+    let end = Math.min(value.length, start + size);
+    if (end < value.length) {
+      const paragraph = value.lastIndexOf("\n\n", end);
+      const line = value.lastIndexOf("\n", end);
+      const boundary = Math.max(paragraph, line);
+      // Prefer a natural break only when it is before the hard window limit.
+      // Using boundary + 1 at the limit would make a chunk larger than budget.
+      if (
+        boundary > start + Math.floor(size * 0.5) &&
+        boundary < end
+      ) {
+        end = boundary + 1;
+      }
+      // Do not split a UTF-16 surrogate pair.
+      const code = value.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+      if (end <= start) end = Math.min(value.length, start + size);
+    }
+    chunks.push(value.slice(start, end));
+    start = end;
+  }
+  return chunks;
 }
 
 /**
@@ -1215,6 +1419,29 @@ export function formatServerError(data) {
 export function isRateLimitError(data) {
   const message = formatServerError(data);
   return /free usage limit|rate.?limit|too many requests|quota/i.test(message);
+}
+
+const CONTEXT_OVERFLOW_PATTERN =
+  /maximum context length|context length|context window|too many tokens|prompt (?:is )?too long|reduce the length of the messages|input is too long|token limit exceeded|exceeds? (?:the )?(?:model'?s )?(?:maximum )?context|context.*exceed/i;
+
+/**
+ * True when OpenCode rejected a request because the prompt exceeds the model's
+ * context window. Rate-limit text is excluded so a quota response is never
+ * mislabeled as an overflow.
+ */
+export function isContextOverflowError(data) {
+  if (data === null || data === undefined) return false;
+  if (isRateLimitError(data)) return false;
+  return CONTEXT_OVERFLOW_PATTERN.test(formatServerError(data));
+}
+
+/** Human-readable OpenCode context-overflow message. */
+export function contextOverflowMessage(data) {
+  if (data === null || data === undefined) {
+    return "The request exceeds the model's context window.";
+  }
+  const message = formatServerError(data).trim();
+  return message || "The request exceeds the model's context window.";
 }
 
 /**
