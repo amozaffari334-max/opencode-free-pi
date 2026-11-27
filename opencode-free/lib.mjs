@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.11.1";
+export const BRIDGE_VERSION = "2.11.2";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -2021,6 +2021,14 @@ export function createIncrementalEnvelopeParser(options = {}) {
     reset,
     hasStreamed: () => streamed,
     text: () => emittedParts.join(""),
+    snapshot: () => ({
+      type,
+      complete,
+      invalid,
+      conflict,
+      streamed,
+      pendingChars: pendingText.length,
+    }),
   };
 }
 

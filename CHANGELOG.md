@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.2] - 2026-11-27
+
+### Fixed
+
+- Empty or truncated answers that arrive after reasoning has already started
+  the SSE response are now retried once in a fresh session. The retry suppresses
+  the replacement attempt's reasoning, so the client never receives duplicate
+  `reasoning_content`, and `empty_response` only claims that a retry happened
+  when one actually ran.
+- Empty upstream responses now log text and reasoning lengths, upstream event
+  counts, incremental-parser state, and a quoted response preview (including
+  `""`). Reasoning-only and silent-empty failures are diagnosable without
+  enabling debug logging.
+
+### Tests
+
+- Added a mock-backed chaos regression that returns reasoning-only empty
+  responses, verifies one bounded fresh-session retry without duplicate
+  reasoning, checks a clean `502 empty_response` when the retry is also empty,
+  and confirms the session ledger and upstream sessions are cleaned up.
+
 ## [2.11.1] - 2026-11-27
 
 ### Added

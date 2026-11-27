@@ -10,6 +10,12 @@ import {
   waitFor,
 } from "./helpers.mjs";
 
+function reasoningOf(frames) {
+  return frames
+    .map((frame) => frame.choices?.[0]?.delta?.reasoning_content)
+    .filter((value) => typeof value === "string" && value.length > 0);
+}
+
 test(
   "malformed requests, bad parameters, and unknown routes fail cleanly",
   { timeout: 45_000 },
@@ -315,9 +321,16 @@ test(
     });
     const frames = await readSse(response);
     assert.equal(contentOf(frames).join(""), "PARTIAL_TEXT");
+    const emptyError = frames.find((frame) => frame.error?.code === "empty_response");
     assert.ok(
-      frames.some((frame) => frame.error?.code === "empty_response"),
+      emptyError,
       "a truncated protocol object must end the stream with an error",
+    );
+    assert.match(emptyError.error.message, /partial output was streamed/);
+    assert.doesNotMatch(
+      emptyError.error.message,
+      /retried once/,
+      "a response that cannot be retried must not claim that it was",
     );
     assert.ok(
       !frames.some((frame) => frame.choices?.[0]?.finish_reason === "stop"),
@@ -371,6 +384,116 @@ test(
     assert.equal(bridge.child.exitCode, null);
     t.diagnostic(
       `truncated: nonstream_retries=2 stream_error=empty_response tool_leak=0 recovered=200`,
+    );
+  },
+);
+
+test(
+  "reasoning-only empty responses retry once without duplicate reasoning and leave a clean ledger",
+  { timeout: 45_000 },
+  async (t) => {
+    let attempt = 0;
+    const harness = await createHarness(t, {
+      promptHandler: async ({ mock, sessionId }) => {
+        attempt += 1;
+        await mock.broadcastReasoning(sessionId, [`REASONING_${attempt};`]);
+        if (attempt === 2) {
+          const envelope = JSON.stringify({ type: "final", text: "RETRIED_OK" });
+          await mock.broadcastDeltas(sessionId, [envelope]);
+          await mock.complete(sessionId, envelope);
+          return;
+        }
+        await mock.complete(sessionId, "");
+      },
+    });
+    const { bridge, mock } = harness;
+
+    // Reasoning starts the SSE body, but no answer text was emitted. The bridge
+    // must still retry in a fresh session and suppress the retry's reasoning so
+    // the client sees one contiguous thinking block.
+    const { response } = await openSse(bridge.port, bridge.key, {
+      model: "mock-free",
+      messages: [{ role: "user", content: "think, then answer" }],
+      stream: true,
+    });
+    const frames = await readSse(response);
+    assert.equal(contentOf(frames).join(""), "RETRIED_OK");
+    assert.equal(reasoningOf(frames).join(""), "REASONING_1;");
+    assert.ok(
+      !frames.some((frame) => frame.error),
+      `the retried stream must not fail: ${JSON.stringify(frames)}`,
+    );
+    assert.ok(
+      frames.some((frame) => frame.choices?.[0]?.finish_reason === "stop"),
+      "the retried stream must finish normally",
+    );
+    assert.equal(mock.promptAttempts.length, 2, "the empty retry is bounded");
+    assert.match(
+      mock.promptAttempts[1].prompt,
+      /^REMINDER:/,
+      "the retry must resend the protocol reminder",
+    );
+    await waitFor(
+      () => bridge.ledger().length === 0 && mock.sessionDeletes.length === 2,
+      {
+        timeout: 3000,
+        label: "the discarded and retried sessions to be deleted",
+      },
+    );
+    assert.match(
+      bridge.log(),
+      /empty upstream response .*reasoningChars=\d+ .*retrying once with a protocol reminder/,
+      "the first failure must be logged with reasoning and event statistics",
+    );
+    assert.match(bridge.log(), /response type=final .*emptyRetries=1/);
+
+    // A second request whose retry is also empty must return a clean 502 with
+    // an accurate retry claim, and both sessions must still be swept.
+    const promptsBefore = mock.promptAttempts.length;
+    const deletesBefore = mock.sessionDeletes.length;
+    mock.promptHandler = async ({ mock: upstream, sessionId }) => {
+      await upstream.broadcastReasoning(sessionId, ["SECOND_EMPTY_REASONING;"]);
+      await upstream.complete(sessionId, "");
+    };
+    const empty = await httpRequest(bridge.port, {
+      key: bridge.key,
+      body: {
+        model: "mock-free",
+        messages: [{ role: "user", content: "stay empty" }],
+      },
+    });
+    assert.equal(empty.status, 502, JSON.stringify(empty.body));
+    assert.equal(empty.body.error.code, "empty_response");
+    assert.match(
+      empty.body.error.message,
+      /retried once automatically/,
+      "the error must mention the retry that actually ran",
+    );
+    assert.doesNotMatch(empty.text, /SECOND_EMPTY_REASONING/);
+    assert.equal(
+      mock.promptAttempts.length - promptsBefore,
+      2,
+      "the second empty retry is also bounded",
+    );
+    await waitFor(
+      () =>
+        bridge.ledger().length === 0 &&
+        mock.sessionDeletes.length - deletesBefore === 2,
+      {
+        timeout: 3000,
+        label: "both empty-response sessions to be deleted",
+      },
+    );
+    assert.match(
+      bridge.log(),
+      /empty upstream response after retry .*reasoningChars=\d+ .*preview=""/,
+      "the final empty response must be logged with its exact preview",
+    );
+    const health = await bridge.health();
+    assert.equal(health.sessions, 0);
+    assert.equal(bridge.child.exitCode, null);
+    t.diagnostic(
+      `reasoning-empty: retry=1 duplicate_reasoning=0 second_status=502 ledger=0`,
     );
   },
 );

@@ -231,6 +231,38 @@ function log(level, message) {
   }
 }
 
+/*
+ * Empty upstream answers are the hardest failures to diagnose because the
+ * response body carries no clue. Count the event types that did arrive so a
+ * reasoning-only completion, an immediate success with no text, and a silent
+ * stream failure are distinguishable in the bridge log.
+ */
+function summarizeEventCounts(events) {
+  if (!events || typeof events !== "object") return "(none)";
+  const entries = Object.entries(events)
+    .filter(([, count]) => Number(count) > 0)
+    .sort(([left], [right]) => left.localeCompare(right));
+  if (entries.length === 0) return "(none)";
+  return entries.map(([type, count]) => `${type}=${count}`).join(",");
+}
+
+/** Quote a model response preview, including the empty string. */
+function responsePreview(text, limit = 800) {
+  const value = String(text ?? "");
+  if (value.length <= limit) return JSON.stringify(value);
+  return `${JSON.stringify(value.slice(0, limit))}...(${value.length} chars)`;
+}
+
+/** Compact diagnostics for the incremental parser's terminal state. */
+function parserSnapshot(parser) {
+  if (!parser) return "(none)";
+  try {
+    return JSON.stringify(parser.snapshot());
+  } catch {
+    return "(unavailable)";
+  }
+}
+
 function runCommand(command, args, timeoutMs = 75000) {
   return new Promise((resolve) => {
     let output = "";
@@ -839,6 +871,9 @@ function createStreamWriter(response, id, model, options = {}) {
     fail,
     waitForDrain,
     isStarted: () => started,
+    // Headers/reasoning may have been sent without any answer text. Only a
+    // non-empty answer is irreversible and blocks a fresh-session retry.
+    hasAnswerText: () => textEmitted.trim().length > 0,
   };
 }
 
@@ -1203,6 +1238,7 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
     tokens: null,
     cost: 0,
     terminal: null,
+    events: Object.create(null),
   };
   const outputStarted = () =>
     Boolean(options.outputStarted?.()) ||
@@ -1267,6 +1303,7 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
         // Never forward, cache, or log another session's event. This check is
         // the boundary between OpenCode's global feed and the client response.
         if (event.data?.sessionID !== sessionId) continue;
+        state.events[event.type] = (state.events[event.type] || 0) + 1;
 
         switch (event.type) {
           case "session.reasoning.delta":
@@ -1421,6 +1458,7 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
       reasoning: combined("reasoningDelta", "reasoningEnded", state.reasoning),
       tokens: state.tokens || undefined,
       cost: state.cost,
+      events: state.events,
     };
   } finally {
     signal.removeEventListener("abort", abortHandler);
@@ -2265,15 +2303,32 @@ async function handleChat(request, response, body) {
     let parsed = text.trim()
       ? parseModelOutput(text, availableToolNames)
       : { type: "empty", text: "" };
-    // A streaming response that already emitted reasoning cannot restart in a
-    // fresh session without duplicating that reasoning in the client's stream.
-    if (parsed.type === "empty" && RETRY_EMPTY && !streamWriter?.isStarted()) {
-      log("WARN", `request ${requestId} empty or truncated response; retrying once with a protocol reminder`);
+    let emptyRetried = false;
+    let reasoningSuppressed = false;
+    // Reasoning frames start the SSE body before the JSON envelope is known.
+    // They are not answer content, so an empty answer can still be retried in a
+    // fresh session as long as no answer text has reached the client. The retry
+    // suppresses its reasoning to avoid replaying the first attempt's thinking.
+    if (parsed.type === "empty" && RETRY_EMPTY && !streamWriter?.hasAnswerText()) {
+      const firstReasoning = String(result.reasoning || "");
+      log(
+        "WARN",
+        `request ${requestId} empty upstream response (textChars=${text.length} reasoningChars=${firstReasoning.length} events=${summarizeEventCounts(result.events)} parser=${parserSnapshot(envelopeParser)} preview=${responsePreview(text)}); retrying once with a protocol reminder`,
+      );
       const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Do not emit XML, DSML, <｜DSML｜ ...>, <tool_call>, or any other tool-call markup. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
       // session.prompt records the first user message in history. Start the
       // retry in a fresh session so the model does not see the empty attempt.
       await deleteSession(service, sessionId);
       if (envelopeParser) envelopeParser.reset();
+      if (streamWriter?.isStarted()) {
+        // Reasoning from the first attempt is already on the wire. Keep the
+        // client's reasoning sequence contiguous by dropping retry reasoning;
+        // answer text remains unaffected.
+        reasoningSuppressed = true;
+      }
+      const retryGenerationOptions = reasoningSuppressed
+        ? { ...generationOptions, onReasoningDelta: undefined }
+        : generationOptions;
       sessionId = await createSession(service, model, variant, projectDirectory);
       const generation = await generateWithRotation(
         service,
@@ -2284,10 +2339,11 @@ async function handleChat(request, response, body) {
         model,
         variant,
         projectDirectory,
-        generationOptions,
+        retryGenerationOptions,
       );
       result = generation.result;
       sessionId = generation.sessionId;
+      emptyRetried = true;
       text = String(result.text || "");
       checkResultSize();
       parsed = text.trim()
@@ -2316,20 +2372,29 @@ async function handleChat(request, response, body) {
         `request ${requestId} recovered native XML/DSML tool call from model text`,
       );
     }
+    const reasoningChars = String(result.reasoning || "").length;
+    const eventCounts = summarizeEventCounts(result.events);
     log(
       "INFO",
-      `request ${requestId} response type=${parsed.type} chars=${(parsed.text || "").length} tools=${parsed.type === "tool_call" ? parsed.name : parsed.type === "tool_calls" ? parsed.calls.map((call) => call.name).join(",") : ""}${recoveredXml ? " via=xml" : ""} durationMs=${Date.now() - startedAt}`,
+      `request ${requestId} response type=${parsed.type} chars=${(parsed.text || "").length} reasoningChars=${reasoningChars} events=${eventCounts}${emptyRetried ? " emptyRetries=1" : ""} tools=${parsed.type === "tool_call" ? parsed.name : parsed.type === "tool_calls" ? parsed.calls.map((call) => call.name).join(",") : ""}${recoveredXml ? " via=xml" : ""} durationMs=${Date.now() - startedAt}`,
     );
+    if (parsed.type === "empty") {
+      log(
+        "WARN",
+        `request ${requestId} empty upstream response${emptyRetried ? " after retry" : ""} (textChars=${text.length} reasoningChars=${reasoningChars} events=${eventCounts} parser=${parserSnapshot(envelopeParser)} preview=${responsePreview(text)})`,
+      );
+    }
     if (DEBUG) {
       log("DEBUG", `request ${requestId} response preview=${JSON.stringify(text.slice(0, 500))}`);
     }
 
     if (parsed.type === "empty") {
-      const error = openaiError(
-        "The OpenCode backend returned no text. The bridge retried once automatically. Retry the request, or try another free model.",
-        "empty_response",
-        "server_error",
-      );
+      const message = emptyRetried
+        ? "The OpenCode backend returned no text after the bridge retried once automatically. Retry the request, or try another free model."
+        : streamWriter?.hasAnswerText()
+          ? "The OpenCode backend returned no text after partial output was streamed. Retry the request, or try another free model."
+          : "The OpenCode backend returned no text. Retry the request, or try another free model.";
+      const error = openaiError(message, "empty_response", "server_error");
       if (streamWriter?.isStarted()) {
         await streamWriter.fail(error.error);
         return;
@@ -2337,10 +2402,11 @@ async function handleChat(request, response, body) {
       return sendJson(response, 502, error);
     }
 
+    const finalReasoning = reasoningSuppressed ? "" : result.reasoning || "";
     if (streamWriter) {
-      await streamWriter.finish(parsed, usage, result.reasoning || "");
+      await streamWriter.finish(parsed, usage, finalReasoning);
     } else {
-      writeCompletion(response, requestId, modelId, parsed, usage, result.reasoning || "");
+      writeCompletion(response, requestId, modelId, parsed, usage, finalReasoning);
     }
   } catch (error) {
     const aborted = abortController.signal.aborted;

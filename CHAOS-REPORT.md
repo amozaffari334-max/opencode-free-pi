@@ -1,9 +1,9 @@
-# Chaos Report — opencode-free 2.11.1
+# Chaos Report — opencode-free 2.11.2
 
 **Date:** 2026-11-27
 **Scope:** `opencode-free/bridge.mjs`, `opencode-free/lib.mjs`,
 `opencode-free/srvus-tunnel.sh`, and the watchdog/tunnel supervisors.
-**Verdict:** PASS. 88/88 existing tests and 13/13 chaos test cases (16 failure modes) pass. Every
+**Verdict:** PASS. 88/88 existing tests and 14/14 chaos test cases (17 failure modes) pass. Every
 discovered failure mode now ends in a bounded error, a clean stream terminator,
 or an automatic supervisor recovery. No test consumed live free-tier quota.
 
@@ -34,7 +34,7 @@ npm test
 npm run test:chaos
 ```
 
-Observed run: **101 tests, 0 failures** (`88` existing + `13` chaos),
+Observed run: **102 tests, 0 failures** (`88` existing + `14` chaos),
 Node.js `v24.22.2` locally. GitHub Actions run **46045375979** on Node.js 22
 also passed the full check, main suite, and chaos suite.
 
@@ -60,10 +60,11 @@ also passed the full check, main suite, and chaos suite.
 | 14 | Continuous mocked 429s | PASS | 3 requests, 5 prompt attempts, exactly **1** rotation; cooldown reply 9 ms; recovered `200` |
 | 15 | OpenCode process killed / descriptor missing | PASS | `502 catalog_unavailable`, health still `200`; restart → `200`; missing descriptor → `503`; bridge PID unchanged |
 | 16 | Client disconnects mid-stream | PASS | `interrupt` and `delete` issued; ledger `0`; no zombie session |
+| 17 | Reasoning-only empty answer | PASS | One bounded fresh-session retry → `200`; retry reasoning suppressed; second empty → `502 empty_response`; ledger `0` |
 
-The table enumerates 16 failure modes exercised by the 13 chaos test cases.
-Rows 1–2 are in `resilience.test.mjs`, rows 3–10 in `monkey.test.mjs`, and
-rows 11–16 in `chaos.test.mjs`.
+The table enumerates 17 failure modes exercised by the 14 chaos test cases.
+Rows 1–2 are in `resilience.test.mjs`, rows 3–11 in `monkey.test.mjs`, and
+rows 12–17 in `chaos.test.mjs`.
 
 ---
 
@@ -149,6 +150,19 @@ The srv.us supervisor now accepts
 `OPENCODE_FREE_SRVUS_RECONNECT_SECONDS` (default `5`) and force-kills a wedged
 SSH child after 5 seconds during shutdown. Killing the SSH child yields a new
 child and the same URL file; the supervisor itself never exits.
+
+### 3.8 Reasoning-only empty answers skipped the retry
+
+OpenCode's `max` reasoning variants can emit reasoning deltas and then end with
+an empty final answer. Reasoning calls `streamWriter.start()`, so the old
+`!streamWriter.isStarted()` retry guard skipped the fresh-session retry even
+though no answer text had reached the client, while the error still claimed a
+retry had occurred. Retry eligibility now depends on whether non-whitespace
+answer text was emitted. If reasoning already started the stream, the retry
+does not forward the replacement attempt's reasoning, so `reasoning_content`
+stays contiguous. Empty failures now log `reasoningChars`, upstream event
+counts, parser state, and a quoted upstream preview, and the API message only
+mentions a retry that actually ran.
 
 ---
 
@@ -287,7 +301,7 @@ the bridge; and neither recovery path requires operator action.
 |---|---|
 | `test/chaos/helpers.mjs` | Mock OpenCode, bridge/watchdog launcher, raw HTTP/SSE clients, RSS/ledger readers |
 | `test/chaos/resilience.test.mjs` | Backpressure and 95% compaction scenarios |
-| `test/chaos/monkey.test.mjs` | Fuzzing, injection, truncated envelopes, response caps |
+| `test/chaos/monkey.test.mjs` | Fuzzing, injection, truncated envelopes, reasoning-only empty retries, response caps |
 | `test/chaos/chaos.test.mjs` | `kill -9`, upstream hang/drop, tunnel reconnect, 429 flood, OpenCode kill, disconnect |
 | `npm run test:chaos` | Runs all chaos scenarios with concurrency 1 |
 | `/tmp/opencode/chaos-final.log` | Raw output of the final local run (not committed) |
