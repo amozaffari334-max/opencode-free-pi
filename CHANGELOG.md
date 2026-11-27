@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.11.0] - 2026-11-27
 
 ### Added
 
@@ -44,6 +44,7 @@ All notable changes to this project are documented here. The format follows
 - Malformed model output that mixes already-streamed final text with a tool call
   now ends with a `malformed_response` stream error rather than appending tool
   data.
+- Bridge version `2.11.0`.
 
 ## [2.10.0] - 2026-11-27
 
