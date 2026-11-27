@@ -70,7 +70,8 @@ OpenCode never executes a tool for Pi. `session.generate` is inference-only.
 - **Zero runtime dependencies.** Node.js built-ins plus `fetch()` only.
 - **Loopback by default.** The bridge binds to `127.0.0.1` unless you opt into a
   different host. An optional bearer token protects every endpoint when you
-  publish it through a Codespaces public port or another tunnel.
+  publish it through an srv.us SSH tunnel, a Codespaces public port, or another
+  reverse proxy.
 - **OpenAI-compatible.** Streaming and non-streaming Chat Completions, tool
   calls, usage accounting, and proper `429` mapping.
 - **Stateless inference.** One fresh OpenCode session per Pi request, deleted
@@ -405,9 +406,11 @@ previews.
 
 ## Remote access
 
-The bridge already speaks OpenAI Chat Completions. You can expose it through a
-Codespaces public port and call it from any OpenAI-compatible client while the
-Codespace is running. Do not publish the port until the API key gate is enabled.
+The bridge already speaks OpenAI Chat Completions. You can expose it through an
+SSH tunnel and call it from any OpenAI-compatible client while the Codespace is
+running. The examples use [srv.us](https://srv.us/), which needs no account,
+provides HTTPS, and gives a stable URL derived from your SSH key. Keep the API
+key gate enabled before exposing the bridge.
 
 ### 1. Create the API key
 
@@ -438,17 +441,83 @@ curl -s http://127.0.0.1:8787/health \
 
 Without the header, `/health` now returns `401`.
 
-### 2. Publish the Codespaces port
+### 2. Start an srv.us tunnel
 
-In the Codespaces **Ports** tab, set port `8787` to **Public**. Or use the CLI:
+srv.us requires an SSH key. Generate one if this machine has none:
+
+```bash
+test -f ~/.ssh/id_ed25519 || ssh-keygen -t ed25519 -N '' -C 'srv.us tunnel'
+```
+
+Run the tunnel in the foreground first to see the public URL:
+
+```bash
+ssh srv.us -R 1:localhost:8787
+```
+
+It prints a line such as:
+
+```text
+1: https://wttganlzjjbabyj4koun3o66py.srv.us/
+```
+
+The URL stays the same for the same SSH key. Use that host with the `/v1`
+prefix:
+
+```text
+https://wttganlzjjbabyj4koun3o66py.srv.us/v1
+```
+
+The bridge keeps listening on `127.0.0.1:8787`. The tunnel connects outbound,
+so `OPENCODE_FREE_HOST` does not need to change.
+
+#### Run the tunnel in the background
+
+```bash
+mkdir -p ~/.pi/agent
+nohup ssh -T \
+  -o ExitOnForwardFailure=yes \
+  -o ConnectTimeout=15 \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  srv.us -R 1:localhost:8787 \
+  >> ~/.pi/agent/srv.us-tunnel.log 2>&1 &
+echo $! > ~/.pi/agent/srv.us-tunnel.pid
+```
+
+Read the assigned URL from the log:
+
+```bash
+cat ~/.pi/agent/srv.us-tunnel.log
+```
+
+Do not add `-N`. srv.us prints the assigned URL and does not register the
+tunnel with that flag. Stop the tunnel with:
+
+```bash
+kill "$(cat ~/.pi/agent/srv.us-tunnel.pid)"
+```
+
+For automatic reconnects, run the SSH command in a loop instead:
+
+```bash
+nohup bash -c 'while true; do
+  ssh -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+    -o ServerAliveCountMax=3 srv.us -R 1:localhost:8787
+  sleep 5
+done' >> ~/.pi/agent/srv.us-tunnel.log 2>&1 &
+```
+
+#### If you prefer a Codespaces public port
+
+Make port `8787` public in the Codespaces **Ports** tab, or:
 
 ```bash
 gh codespace ports visibility 8787:public -c "$CODESPACE_NAME"
 ```
 
-If that reports `tunnel port ... 404 Not Found`, Codespaces has not
-registered the listener yet. Start a temporary forward from another terminal,
-then set visibility:
+If that reports `tunnel port ... 404 Not Found`, Codespaces has not registered
+the listener yet. Register it with a temporary forward, then set visibility:
 
 ```bash
 # Terminal 1: register the remote port (uses local port 8799)
@@ -458,28 +527,22 @@ gh codespace ports forward 8787:8799 -c "$CODESPACE_NAME"
 gh codespace ports visibility 8787:public -c "$CODESPACE_NAME"
 ```
 
-You can stop the forward after the public URL appears; the port registration
-and visibility remain.
-
 The public URL is:
 
 ```text
 https://${CODESPACE_NAME}-8787.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}/v1
 ```
 
-For this Codespace that is:
+Set the port back to `private` when you no longer need it:
 
-```text
-https://upgraded-goldfish-r76gp6vqj9wpfxwp5-8787.app.github.dev/v1
+```bash
+gh codespace ports visibility 8787:private -c "$CODESPACE_NAME"
 ```
-
-Codespaces provides HTTPS. The bridge can keep its default `127.0.0.1` bind;
-port forwarding reaches the loopback listener.
 
 ### 3. Call it from outside
 
 ```bash
-export OPENCODE_FREE_URL="https://upgraded-goldfish-r76gp6vqj9wpfxwp5-8787.app.github.dev/v1"
+export OPENCODE_FREE_URL="https://wttganlzjjbabyj4koun3o66py.srv.us/v1"
 export OPENCODE_FREE_KEY="<the key from the file>"
 
 curl -s "$OPENCODE_FREE_URL/models" \
@@ -505,23 +568,29 @@ OpenAI-compatible provider instead of the local extension.
 
 ### Remote-access notes
 
-- Keep the port private until the API key file exists and the bridge has been
-  restarted. A public port without a key lets anyone use the free quota.
+- srv.us terminates TLS for the tunnel. It can see request headers and bodies,
+  including the bearer token, so treat it as a third-party trust boundary. It
+  states that it does not record traffic. For stricter privacy, use a private
+  Codespaces port with an SSH local forward instead.
+- Keep the API key gate enabled before exposing the bridge. A public URL without
+  a key lets anyone use the free quota.
 - Rotate the key by replacing the file and restarting the bridge. Remove the old
   key from every client.
-- A Codespace stops after its idle timeout, and the public URL stops working
-  until it is started again. After a restart, re-check the Ports tab and repeat
-  the temporary-forward step if the port is no longer registered.
+- The srv.us URL is stable for the same SSH key. The tunnel process must stay
+  running; if the Codespace stops or the SSH session drops, start the tunnel
+  again. The URL does not change unless the SSH key changes.
 - All remote clients share the Codespace's egress IP and therefore the same
   OpenCode free-tier quota.
-- If you do not want a public URL, use an SSH tunnel instead:
+- For a private tunnel without public exposure, forward the page port to your
+  machine instead:
 
   ```bash
   gh codespace ssh -c upgraded-goldfish-r76gp6vqj9wpfxwp5 -- \
     -L 8787:127.0.0.1:8787
   ```
 
-  Then use `http://127.0.0.1:8787/v1` locally. Keep the port private.
+  Then use `http://127.0.0.1:8787/v1` locally. Keep the Codespaces port private.
+  The bridge's API key gate still applies if a key is configured.
 - For a host outside Codespaces, set `OPENCODE_FREE_HOST=0.0.0.0` only behind a
   firewall or reverse proxy, and always set the API key.
 
@@ -570,7 +639,19 @@ different value. The Pi extension reads the key from
 the same sources at startup. Align them, then run `/opencode-free restart`.
 Remember that `/health` is protected too.
 
-**Public URL returns `404` or `502`**
+**srv.us returns `503 No tunnel available`**
+
+The SSH tunnel is not connected or did not register. Check the process and log:
+
+```bash
+ps -ef | grep 'srv.us -R 1:localhost:8787' | grep -v grep
+tail -20 ~/.pi/agent/srv.us-tunnel.log
+```
+
+Restart the tunnel. Do not add `-N`; srv.us does not register the forward with
+that flag.
+
+**Codespaces public URL returns `404` or `502`**
 
 The Codespace may be stopped, the port may not be public yet, or Codespaces has
 not registered the forwarded port. Check the Ports tab and:
