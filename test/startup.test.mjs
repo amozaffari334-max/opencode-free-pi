@@ -93,8 +93,8 @@ test("CI runs checks and tests on Node 22 for main", () => {
   assert.match(workflow, /^  pull_request:/m);
   assert.match(workflow, /branches: \[main\]/);
   assert.match(workflow, /runs-on: ubuntu-latest/);
-  assert.match(workflow, /actions\/checkout@v4/);
-  assert.match(workflow, /actions\/setup-node@v4/);
+  assert.match(workflow, /actions\/checkout@v7/);
+  assert.match(workflow, /actions\/setup-node@v7/);
   assert.match(workflow, /node-version: 22/);
   assert.match(workflow, /cache: npm/);
   assert.match(workflow, /npm ci/);
