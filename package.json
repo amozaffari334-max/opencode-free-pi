@@ -19,6 +19,8 @@
   "scripts": {
     "check": "node --check opencode-free/lib.mjs && node --check opencode-free/bridge.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:remote": "node test/remote-smoke.mjs",
+    "start-remote": "./opencode-free/start-remote.sh",
     "install-provider": "./opencode-free/install.sh"
   },
   "files": [

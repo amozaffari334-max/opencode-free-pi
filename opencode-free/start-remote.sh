@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Start the OpenCode Free bridge and the srv.us tunnel in the background.
+#
+# Safe to run repeatedly: a healthy bridge and a live tunnel supervisor are
+# reused. Intended for Codespaces lifecycle hooks, but also works manually:
+#
+#   ./opencode-free/start-remote.sh
+#
+# Environment:
+#   OPENCODE_FREE_PORT           local bridge port (default 8787)
+#   OPENCODE_FREE_HOST           bridge bind address (default 127.0.0.1)
+#   OPENCODE_FREE_API_KEY        API key override; otherwise the key file is used
+#   OPENCODE_FREE_API_KEY_FILE   default ~/.pi/agent/opencode-free-api-key
+#   OPENCODE_FREE_SSH_KEY        default ~/.ssh/id_ed25519
+#   PI_CODING_AGENT_DIR          default ~/.pi/agent
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+DEST="$AGENT_DIR/extensions/opencode-free"
+PORT="${OPENCODE_FREE_PORT:-8787}"
+BIND="${OPENCODE_FREE_HOST:-127.0.0.1}"
+API_KEY_FILE="${OPENCODE_FREE_API_KEY_FILE:-$AGENT_DIR/opencode-free-api-key}"
+BRIDGE_LOG="${OPENCODE_FREE_LOG:-$AGENT_DIR/opencode-free-bridge.log}"
+BRIDGE_PID_FILE="$AGENT_DIR/opencode-free-bridge.pid"
+TUNNEL_LOG="$AGENT_DIR/srv.us-tunnel.log"
+TUNNEL_PID_FILE="$AGENT_DIR/srv.us-tunnel.pid"
+TUNNEL_URL_FILE="$AGENT_DIR/srv.us-url"
+STARTUP_LOG="$AGENT_DIR/opencode-free-startup.log"
+SSH_KEY="${OPENCODE_FREE_SSH_KEY:-$HOME/.ssh/id_ed25519}"
+LOCAL_URL="http://127.0.0.1:$PORT"
+
+mkdir -p "$AGENT_DIR" "$HOME/.ssh"
+chmod 700 "$HOME/.ssh" 2>/dev/null || true
+
+log() {
+  printf '%s [startup] %s\n' "$(date -Is)" "$*"
+}
+
+# The lifecycle hook and the interactive-shell fallback can overlap. Serialize
+# startup so two instances cannot race and create duplicate daemons.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$AGENT_DIR/opencode-free-startup.lock"
+  if ! flock -n 9; then
+    log "Another startup instance is already running; nothing to do"
+    exit 0
+  fi
+fi
+
+# The bridge must never be exposed without authentication. Read the configured
+# key, or generate one on the first run.
+if [ -n "${OPENCODE_FREE_API_KEY:-}" ]; then
+  API_KEY="$OPENCODE_FREE_API_KEY"
+else
+  if [ ! -s "$API_KEY_FILE" ]; then
+    log "Generating API key at $API_KEY_FILE"
+    (
+      umask 077
+      if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex 32 >"$API_KEY_FILE"
+      else
+        node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex")+"\n")' >"$API_KEY_FILE"
+      fi
+      chmod 600 "$API_KEY_FILE"
+    )
+  fi
+  API_KEY="$(cat "$API_KEY_FILE")"
+fi
+
+# srv.us authenticates the tunnel by SSH public key.
+if [ ! -f "$SSH_KEY" ]; then
+  log "Generating SSH key at $SSH_KEY"
+  mkdir -p "$(dirname "$SSH_KEY")"
+  ssh-keygen -t ed25519 -N "" -C "srv.us tunnel" -f "$SSH_KEY" \
+    >>"$STARTUP_LOG" 2>&1
+fi
+chmod 600 "$SSH_KEY" 2>/dev/null || true
+
+opencode_status() {
+  local binary="$1"
+  "$binary" service status 2>/dev/null | head -n 1 | grep -q '^http'
+}
+
+# OpenCode normally starts on login, but lifecycle hooks can run before it.
+OPENCODE_BIN="$(command -v opencode || true)"
+if [ -z "$OPENCODE_BIN" ] && [ -x "$HOME/.opencode/bin/opencode" ]; then
+  OPENCODE_BIN="$HOME/.opencode/bin/opencode"
+fi
+if [ -n "$OPENCODE_BIN" ] && ! opencode_status "$OPENCODE_BIN"; then
+  log "Starting OpenCode service"
+  "$OPENCODE_BIN" service start >>"$STARTUP_LOG" 2>&1 9>&- || true
+  for _ in $(seq 1 30); do
+    opencode_status "$OPENCODE_BIN" && break
+    sleep 1
+  done
+fi
+
+# Keep the installed Pi extension in sync with this checkout. install.sh also
+# stops an old bridge, so it is only run when one of the files actually differs.
+NEED_INSTALL=0
+for file in bridge.mjs lib.mjs index.ts; do
+  if [ ! -f "$DEST/$file" ] || ! cmp -s "$SCRIPT_DIR/$file" "$DEST/$file"; then
+    NEED_INSTALL=1
+  fi
+done
+if [ "$NEED_INSTALL" -eq 1 ]; then
+  log "Installing provider into $DEST"
+  if ! "$SCRIPT_DIR/install.sh" >>"$STARTUP_LOG" 2>&1; then
+    log "warning: provider install failed; see $STARTUP_LOG"
+  fi
+fi
+
+bridge_health() {
+  local body
+  body="$(curl -sS --max-time 3 \
+    -H "Authorization: Bearer $API_KEY" "$LOCAL_URL/health" 2>/dev/null || true)"
+  printf '%s' "$body" | grep -q '"bridge":"opencode-free"' &&
+    printf '%s' "$body" | grep -q '"authRequired":true'
+}
+
+bridge_healthy() {
+  bridge_health
+}
+
+# A bridge can need a moment to start. If it is still unhealthy, restart it so
+# it picks up the current key and bind settings.
+if ! bridge_healthy; then
+  for _ in $(seq 1 10); do
+    bridge_healthy && break
+    sleep 0.5
+  done
+fi
+
+if ! bridge_healthy; then
+  OLD_PID="$(cat "$BRIDGE_PID_FILE" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    if ps -p "$OLD_PID" -o args= 2>/dev/null | grep -q 'opencode-free.*bridge.mjs'; then
+      log "Restarting unhealthy bridge process $OLD_PID"
+      kill "$OLD_PID" 2>/dev/null || true
+      for _ in $(seq 1 20); do
+        kill -0 "$OLD_PID" 2>/dev/null || break
+        sleep 0.1
+      done
+    fi
+  fi
+  rm -f "$BRIDGE_PID_FILE"
+
+  if [ ! -f "$DEST/bridge.mjs" ]; then
+    log "error: bridge not installed at $DEST/bridge.mjs"
+    exit 1
+  fi
+
+  log "Starting bridge on $BIND:$PORT"
+  OPENCODE_FREE_PORT="$PORT" OPENCODE_FREE_HOST="$BIND" \
+    nohup node "$DEST/bridge.mjs" >>"$BRIDGE_LOG" 2>&1 </dev/null 9>&- &
+  for _ in $(seq 1 50); do
+    bridge_healthy && break
+    sleep 0.2
+  done
+fi
+
+if ! bridge_healthy; then
+  log "error: bridge did not become healthy on $LOCAL_URL"
+  exit 1
+fi
+
+# Check for the supervisor first, then for a manually started srv.us SSH
+# process, so a second tunnel is not added on repeated runs.
+TUNNEL_RUNNING=0
+if [ -f "$TUNNEL_PID_FILE" ]; then
+  TUNNEL_PID="$(cat "$TUNNEL_PID_FILE" 2>/dev/null || true)"
+  if [ -n "$TUNNEL_PID" ] && kill -0 "$TUNNEL_PID" 2>/dev/null &&
+    ps -p "$TUNNEL_PID" -o args= 2>/dev/null | grep -q 'srvus-tunnel.sh'; then
+    TUNNEL_RUNNING=1
+  else
+    rm -f "$TUNNEL_PID_FILE"
+  fi
+fi
+if [ "$TUNNEL_RUNNING" -eq 0 ] &&
+  pgrep -f "ssh .*srv[.]us -R [0-9][0-9]*:localhost:$PORT" >/dev/null 2>&1; then
+  log "An srv.us SSH tunnel is already running; leaving it in place"
+  TUNNEL_RUNNING=1
+fi
+
+if [ "$TUNNEL_RUNNING" -eq 0 ]; then
+  TUNNEL_LOG_OFFSET="$(wc -c <"$TUNNEL_LOG" 2>/dev/null || printf 0)"
+  log "Starting srv.us tunnel supervisor"
+  nohup bash "$SCRIPT_DIR/srvus-tunnel.sh" >>"$TUNNEL_LOG" 2>&1 </dev/null 9>&- &
+  echo $! >"$TUNNEL_PID_FILE"
+fi
+
+# The URL is printed by srv.us on connect and is stable for this SSH key.
+# Wait briefly so the URL file is populated, but do not block startup on it.
+TUNNEL_URL=""
+if [ "$TUNNEL_RUNNING" -eq 1 ]; then
+  TUNNEL_URL="$(cat "$TUNNEL_URL_FILE" 2>/dev/null || true)"
+fi
+for _ in $(seq 1 20); do
+  if [ -z "$TUNNEL_URL" ]; then
+    if [ -n "${TUNNEL_LOG_OFFSET:-}" ]; then
+      TUNNEL_URL="$(tail -c "+$((TUNNEL_LOG_OFFSET + 1))" "$TUNNEL_LOG" 2>/dev/null |
+        grep -oE 'https://[a-z0-9]+[.]srv[.]us/?' | tail -n 1 || true)"
+    else
+      TUNNEL_URL="$(grep -oE 'https://[a-z0-9]+[.]srv[.]us/?' "$TUNNEL_LOG" 2>/dev/null | tail -n 1 || true)"
+    fi
+  fi
+  if [ -n "$TUNNEL_URL" ]; then
+    TUNNEL_URL="${TUNNEL_URL%/}"
+    printf '%s\n' "$TUNNEL_URL" >"$TUNNEL_URL_FILE"
+    break
+  fi
+  sleep 0.5
+done
+
+log "Bridge is healthy at $LOCAL_URL (API key required)"
+if [ "$TUNNEL_RUNNING" -eq 1 ]; then
+  log "srv.us tunnel was already running"
+else
+  log "srv.us tunnel supervisor started (PID $(cat "$TUNNEL_PID_FILE"))"
+fi
+if [ -n "$TUNNEL_URL" ]; then
+  log "Public API: $TUNNEL_URL/v1"
+else
+  log "srv.us URL not seen yet; check $TUNNEL_LOG"
+fi

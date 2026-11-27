@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Automatic Codespaces startup through `.devcontainer/devcontainer.json`. Its
+  `postStartCommand` runs `opencode-free/start-remote.sh`, which starts the
+  OpenCode service if needed, installs or refreshes the provider, starts the
+  bridge, and launches a reconnecting srv.us tunnel in the background.
+- `opencode-free/srvus-tunnel.sh` supervisor with keepalives and automatic
+  reconnects. The public URL is written to `~/.pi/agent/srv.us-url`.
+- `npm run start-remote` for idempotent manual startup.
+- `npm run test:remote` and `test/remote-smoke.mjs` for live authentication,
+  routing, streaming, catalog, and tunnel-stability checks.
+
 ## [2.3.0] - 2026-11-27
 
 ### Added

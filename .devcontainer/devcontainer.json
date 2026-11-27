@@ -1,0 +1,6 @@
+{
+  "name": "opencode-free-pi",
+  "image": "mcr.microsoft.com/devcontainers/universal:6",
+  "remoteUser": "codespace",
+  "postStartCommand": "bash opencode-free/start-remote.sh"
+}

@@ -383,6 +383,8 @@ levels available for the current model, and usage.
 | `OPENCODE_FREE_HOST` | `127.0.0.1` | Address the bridge binds to. Keep loopback unless a firewall or tunnel protects the port |
 | `OPENCODE_FREE_API_KEY` | unset | Optional bearer token. When set, every endpoint requires it |
 | `OPENCODE_FREE_API_KEY_FILE` | `~/.pi/agent/opencode-free-api-key` | Key file used when `OPENCODE_FREE_API_KEY` is unset |
+| `OPENCODE_FREE_SSH_KEY` | `~/.ssh/id_ed25519` | SSH key used by the srv.us tunnel |
+| `OPENCODE_FREE_SRVUS_REMOTE_PORT` | `1` | Remote tunnel index passed to `ssh srv.us -R` |
 | `OPENCODE_FREE_TIMEOUT_MS` | `180000` | Generation timeout |
 | `OPENCODE_FREE_RETRY_EMPTY` | `1` | Retry an empty model response once (`0` disables) |
 | `OPENCODE_FREE_DEBUG` | unset | Log reasoning/variant resolution and response previews; errors always go to stderr |
@@ -471,7 +473,45 @@ https://wttganlzjjbabyj4koun3o66py.srv.us/v1
 The bridge keeps listening on `127.0.0.1:8787`. The tunnel connects outbound,
 so `OPENCODE_FREE_HOST` does not need to change.
 
-#### Run the tunnel in the background
+#### Start everything automatically
+
+The repository includes `.devcontainer/devcontainer.json`, which runs
+`opencode-free/start-remote.sh` as its `postStartCommand`. The script is
+idempotent and safe to run repeatedly:
+
+- starts the OpenCode service if it is not already running
+- installs or updates the Pi extension only when a file changed
+- creates the API key and the srv.us SSH key if they are missing
+- starts the bridge only when it is not healthy
+- starts a reconnecting srv.us tunnel supervisor in the background
+- writes the public URL to `~/.pi/agent/srv.us-url`
+
+Run it manually at any time:
+
+```bash
+npm run start-remote
+```
+
+Check the result:
+
+```bash
+cat ~/.pi/agent/srv.us-url
+tail -20 ~/.pi/agent/srv.us-tunnel.log
+tail -20 ~/.pi/agent/opencode-free-startup.log
+```
+
+A Codespace created before this `.devcontainer` was added needs one rebuild to
+pick up the lifecycle hook. Run **Codespaces: Rebuild Container** from the
+Command Palette once. After that, every Codespace start runs the script without
+opening a terminal or blocking it. Without a rebuild, run
+`npm run start-remote` once after each start.
+
+The bridge and tunnel both run detached under `nohup`, so the startup command
+returns immediately. PID files live next to their logs in `~/.pi/agent/`.
+
+#### Manual background tunnel
+
+If you are not using the startup script, the equivalent command is:
 
 ```bash
 mkdir -p ~/.pi/agent
@@ -496,16 +536,6 @@ tunnel with that flag. Stop the tunnel with:
 
 ```bash
 kill "$(cat ~/.pi/agent/srv.us-tunnel.pid)"
-```
-
-For automatic reconnects, run the SSH command in a loop instead:
-
-```bash
-nohup bash -c 'while true; do
-  ssh -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
-    -o ServerAliveCountMax=3 srv.us -R 1:localhost:8787
-  sleep 5
-done' >> ~/.pi/agent/srv.us-tunnel.log 2>&1 &
 ```
 
 #### If you prefer a Codespaces public port
@@ -566,6 +596,20 @@ Any OpenAI-compatible client can use the same base URL, bearer token, and a
 model ID from `/models`. Pi itself can point at the public URL through a custom
 OpenAI-compatible provider instead of the local extension.
 
+Run the remote smoke test to verify authentication, routing, streaming, and
+tunnel stability:
+
+```bash
+npm run test:remote
+```
+
+The test reads the public URL from `~/.pi/agent/srv.us-url`. To target a
+different endpoint, set `OPENCODE_FREE_PUBLIC_URL`. It sends a few chat
+completions, so it consumes a small amount of the free-tier quota. It checks
+local and public `/health`, `/v1/models`, and `/v1/chat/completions` with
+missing, wrong, and valid bearer tokens, including streaming and 40 repeated
+health requests.
+
 ### Remote-access notes
 
 - srv.us terminates TLS for the tunnel. It can see request headers and bodies,
@@ -577,8 +621,9 @@ OpenAI-compatible provider instead of the local extension.
 - Rotate the key by replacing the file and restarting the bridge. Remove the old
   key from every client.
 - The srv.us URL is stable for the same SSH key. The tunnel process must stay
-  running; if the Codespace stops or the SSH session drops, start the tunnel
-  again. The URL does not change unless the SSH key changes.
+  running. `start-remote.sh` supervises it and reconnects every few seconds;
+  after a Codespace restart, the `postStartCommand` hook starts it again. The
+  URL does not change unless the SSH key changes.
 - All remote clients share the Codespace's egress IP and therefore the same
   OpenCode free-tier quota.
 - For a private tunnel without public exposure, forward the page port to your
@@ -658,6 +703,24 @@ not registered the forwarded port. Check the Ports tab and:
 
 ```bash
 gh codespace ports -c "$CODESPACE_NAME" --json sourcePort,visibility,browseUrl
+```
+
+**Automatic startup did not run**
+
+Existing Codespaces need one rebuild after `.devcontainer/devcontainer.json` is
+added. Run **Codespaces: Rebuild Container** once, or run the startup script
+manually after each start:
+
+```bash
+npm run start-remote
+```
+
+Check the startup and tunnel logs:
+
+```bash
+tail -30 ~/.pi/agent/opencode-free-startup.log
+tail -30 ~/.pi/agent/srv.us-tunnel.log
+ps -ef | grep -E 'bridge.mjs|srvus-tunnel.sh' | grep -v grep
 ```
 
 **Service descriptor not found**
@@ -877,13 +940,18 @@ not set
 ├── SECURITY.md
 ├── .editorconfig
 ├── .gitignore
+├── .devcontainer/
+│   └── devcontainer.json Codespaces lifecycle hook (postStartCommand)
 ├── opencode-free/
 │   ├── index.ts     Pi extension: live provider registration, bridge lifecycle, commands
 │   ├── bridge.mjs   Loopback OpenAI-compatible HTTP/SSE server
 │   ├── lib.mjs      Live discovery, thinking maps, prompt builder, JSON parser
-│   └── install.sh   Installs the extension into ~/.pi/agent/extensions/opencode-free
+│   ├── install.sh   Installs the extension into ~/.pi/agent/extensions/opencode-free
+│   ├── start-remote.sh  Idempotent bridge + srv.us startup
+│   └── srvus-tunnel.sh  Reconnecting srv.us tunnel supervisor
 └── test/
-    └── lib.test.mjs Dependency-free unit tests for model filtering, thinking, and parsing
+    ├── lib.test.mjs    Dependency-free unit tests for model filtering, thinking, and parsing
+    └── remote-smoke.mjs  Live tunnel/auth/routing smoke test (not part of npm test)
 ```
 
 The bridge uses only Node.js built-ins (`node:http`, `node:fs`, `node:crypto`,
