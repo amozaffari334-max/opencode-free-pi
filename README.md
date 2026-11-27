@@ -238,17 +238,17 @@ Pi's model picker.
 Example output (your catalog may differ):
 
 ```text
-opencode-free  beam-free                    1.0M     131.1K   yes       no
-opencode-free  big-pickle                   200K     32K      no        no
-opencode-free  deepseek-v4.1-flash-free     200K     32K      yes       no
-opencode-free  flint-40b-free               262.1K   65.5K    yes       no
+opencode-free  seaglass-alpha-free          1.0M     131.1K   yes       no
+opencode-free  tidepool-alpha-free          1.0M     131.1K   yes       no
 opencode-free  hy4-flash-free               1.0M     65.5K    yes       no
 opencode-free  iceman-free                  262.1K   131.1K   no        no
-opencode-free  longcat-2.5-free             1M       262.1K   no        no
+opencode-free  flint-40b-free               262.1K   65.5K    yes       no
+opencode-free  deepseek-v4.1-flash-free     200K     32K      yes       no
+opencode-free  nemotron-3.5-super-vl-free   1.0M     131.1K   yes       no
+opencode-free  beam-free                    1.0M     131.1K   yes       no
 opencode-free  mimo-v2.6-flash-free         200K     32K      no        no
 opencode-free  nemotron-3.5-lightning-free  262.1K   262.1K   no        no
-opencode-free  nemotron-3.5-super-vl-free   1.0M     131.1K   yes       no
-opencode-free  tidepool-alpha-free          1.0M     131.1K   yes       no
+opencode-free  big-pickle                   200K     32K      no        no
 ```
 
 Context window and output limit come from `limit.context` and `limit.output`.
@@ -379,10 +379,29 @@ The model must return exactly one JSON object:
 {"type":"tool_calls","calls":[{"name":"ls","arguments":{"path":"."}},{"name":"find","arguments":{"pattern":"**/*.txt"}}]}
 ```
 
-The parser tolerates markdown fences, bare tool-call objects, and common tool
-aliases (`shell` → `bash`, `read_file` → `read`, etc.). If the model returns
-plain text instead of JSON, the bridge returns it as a final answer rather than
-losing the response.
+The parser tolerates markdown fences, bare tool-call objects, raw newlines
+inside JSON strings, trailing commas, and common tool aliases (`shell` → `bash`,
+`read_file` → `read`, etc.). If the model returns plain text instead of JSON,
+the bridge returns it as a final answer rather than losing the response.
+
+Some models intermittently emit native markup instead of the JSON protocol.
+The bridge recognizes DeepSeek-style DSML, Anthropic-style `<invoke>`, and
+generic `<tool_call>` blocks and converts them to standard OpenAI `tool_calls`:
+
+```xml
+<｜DSML｜ calls>
+<｜DSML｜ invoke name="bash">
+<｜DSML｜ parameter name="arguments" string="false">{"command":"pwd"}</｜DSML｜ parameter>
+</｜DSML｜ invoke>
+</｜DSML｜ calls>
+```
+
+The same recovery applies to streamed and non-streamed responses. Multiple
+calls are supported, raw line breaks inside argument JSON are repaired, and
+only names that Pi actually offered are accepted; unknown XML tool names remain
+normal text. Recovered calls are logged with `via=xml`. The system prompt
+explicitly forbids XML/DSML output so recovery is a safety net, not the normal
+path.
 
 ## Commands
 
@@ -650,8 +669,33 @@ curl -s "$OPENCODE_FREE_URL/chat/completions" \
 ```
 
 Any OpenAI-compatible client can use the same base URL, bearer token, and a
-model ID from `/models`. Pi itself can point at the public URL through a custom
-OpenAI-compatible provider instead of the local extension.
+model ID from `/models`.
+
+Pi itself can use the public URL with no `models.json` by using its built-in
+`llama.cpp` provider as a generic discoverable OpenAI-compatible client. The
+bridge implements the catalog contract that provider expects: `/models` router
+metadata and a `/props` response. On the client, set only the base URL and key:
+
+```bash
+export LLAMA_BASE_URL="https://wttganlzjjbabyj4koun3o66py.srv.us"
+export LLAMA_API_KEY="<the key from the file>"
+pi
+```
+
+The URL may include `/v1`; Pi normalizes it. In the TUI, wait for
+`Refreshing model catalogs…` to finish, then run `/model` and every live model
+appears as `<model-id> [llama.cpp]`. Selecting one works normally, including
+tool calls and thinking. Pi sends llama.cpp's on/off
+`chat_template_kwargs.enable_thinking` toggle; the bridge maps it to the
+nearest live OpenCode reasoning variant. This is the zero-touch setup used by
+the Termux guide.
+
+`pi --list-models` does not trigger the initial network refresh in Pi 1.6.1, so
+use the interactive `/model` picker (or RPC `get_available_models`) when the
+catalog has not been populated yet.
+
+For a step-by-step Android/Termux setup with no model files, see the
+[Termux guide](https://paste.rs/8ngb4).
 
 ### OpenAI compatibility
 
@@ -660,6 +704,10 @@ client libraries and gateways commonly rely on:
 
 - `GET /v1/models` and `GET /v1/models/{model}`. Models returned by retrieve use
   the same metadata as the list.
+- llama.cpp router discovery fields on every model (`status.value`,
+  `architecture`, `meta`, and `reasoning`) plus `GET /props` and `GET /v1/props`.
+  This is what lets Pi's built-in llama.cpp provider discover the bridge with
+  only `LLAMA_BASE_URL` and `LLAMA_API_KEY`.
 - Context and output limits under the common aliases `context_window`,
   `context_length`, `max_context_length`, `max_model_len`,
   `max_input_tokens`, `max_tokens`, `max_output_tokens`,
@@ -793,6 +841,23 @@ Then refresh inside Pi:
 
 If discovery fails, `/opencode-free` shows the real error.
 
+**Pi's llama.cpp provider shows no models**
+
+Set `LLAMA_BASE_URL` and `LLAMA_API_KEY` in the shell that starts Pi, then open
+`/model` and wait for `Refreshing model catalogs…` to finish. Pi 1.6.1 does not
+run that network refresh for `--list-models` or print mode, so a fresh agent
+directory can look empty until the interactive picker or RPC
+`get_available_models` triggers it. Confirm the bridge answers:
+
+```bash
+curl -s "$LLAMA_BASE_URL/models" \
+  -H "Authorization: Bearer $LLAMA_API_KEY" | head -c 200
+```
+
+Every entry must contain `status.value`. `LLAMA_BASE_URL` may include `/v1`;
+Pi strips the suffix. If the bridge is older than 2.6.0, the metadata is missing
+and Pi rejects the catalog.
+
 **`Free usage limit reached`**
 
 OpenCode meters free-tier usage by source IP, not by account or model. The
@@ -925,9 +990,10 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 ## Verified tests
 
-Tool-call tests were run on 2026-11-21. Thinking-level tests were repeated on
-2026-11-27 against bridge 2.5.0 and Pi 1.6.1. OpenAI SDK and persistence tests
-were run on 2026-11-27 against bridge 2.4.0.
+Tool-call tests were run on 2026-11-21. Thinking-level, XML/DSML recovery, and
+zero-touch discovery tests were repeated on 2026-11-27 against bridge 2.6.0 and
+Pi 1.6.1. OpenAI SDK and persistence tests were run on 2026-11-27 against
+bridge 2.4.0.
 
 ### Live catalog and health
 
@@ -935,7 +1001,7 @@ were run on 2026-11-27 against bridge 2.4.0.
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.5.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.6.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -951,11 +1017,13 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passed 36/36, including a mock-OpenCode integration test that proves
-a free-tier `429` triggers one `ouc hop`, a fresh session, and a successful
-retry, then returns `429` with `Retry-After` during the rotation cooldown. A
-second integration test proves `reasoning_effort: "medium"` is clamped to the
-live `high` variant instead of returning `400`.
+`npm test` passes 44/44, including mock-OpenCode integration tests that prove a
+free-tier `429` triggers one `ouc hop`, a fresh session, and a successful retry,
+then returns `429` with `Retry-After` during the rotation cooldown. Another
+integration test proves `reasoning_effort: "medium"` is clamped to the live
+`high` variant instead of returning `400`. The zero-touch test proves Pi's
+llama.cpp catalog fields, `/props` authentication, thinking-toggle translation,
+and streaming plus non-streaming DSML recovery.
 
 ### Rebuild persistence
 
@@ -1032,6 +1100,31 @@ generated `models.json` containing no `thinkingLevelMap`. Pi's default
 `edit`) completed successfully. The run passed 33/33 checks with
 `npm run test:pi:remote`. Unknown level names still return
 `400 unsupported_thinking_level`.
+
+### Zero-touch discovery (no `models.json`)
+
+A clean Pi agent directory was configured with only:
+
+```bash
+export LLAMA_BASE_URL=https://wttganlzjjbabyj4koun3o66py.srv.us
+export LLAMA_API_KEY=<bridge key>
+```
+
+Through Pi 1.6.1 RPC, `get_available_models` returned all 11 live models with
+`provider: "llama.cpp"`. `set_model` selected
+`deepseek-v4.1-flash-free`, and a prompt asking Pi to run
+`printf PI_ZERO_TOUCH` produced:
+
+```text
+message_end assistant toolCall bash {"command":"printf PI_ZERO_TOUCH"}
+tool_execution_end bash output "PI_ZERO_TOUCH"
+message_end assistant text "PI_ZERO_TOUCH"
+agent_settled aborted=false
+```
+
+No provider extension, `models.json`, or manual model entries were installed.
+In the interactive TUI, `/model` triggered `Refreshing model catalogs…` and
+listed all 11 as `[llama.cpp]`; selecting one started a normal Pi session.
 
 ### All built-in tools
 
@@ -1125,6 +1218,7 @@ not set
 └── test/
     ├── lib.test.mjs    Dependency-free unit tests for model filtering, thinking, and parsing
     ├── bridge.test.mjs Mock-OpenCode integration test for 429 rotation/retry
+    ├── zero-touch.test.mjs Mock llama.cpp discovery, /props, and XML tool-call recovery
     └── remote-smoke.mjs  Live tunnel/auth/routing smoke test (not part of npm test)
 ```
 

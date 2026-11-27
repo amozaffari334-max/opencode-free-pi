@@ -247,6 +247,29 @@ function parseModelField(value) {
   return { modelId: id, thinkingLevel };
 }
 
+/**
+ * Pi's built-in llama.cpp provider maps its only two available thinking levels
+ * to `chat_template_kwargs.enable_thinking` (on/off). Other OpenAI-compatible
+ * clients use the qwen, deepseek, or zai fields. Treat any "thinking enabled"
+ * signal as Pi's default `medium`; the normal variant fallback then clamps it
+ * to the nearest level the live model actually advertises.
+ */
+function thinkingFromBody(body) {
+  const chatTemplate = body?.chat_template_kwargs;
+  if (chatTemplate && typeof chatTemplate === "object" && "enable_thinking" in chatTemplate) {
+    if (chatTemplate.enable_thinking === true) return "medium";
+    if (chatTemplate.enable_thinking === false) return "off";
+  }
+  if (typeof body?.enable_thinking === "boolean") {
+    return body.enable_thinking ? "medium" : "off";
+  }
+  if (body?.thinking && typeof body.thinking === "object") {
+    if (body.thinking.type === "enabled") return "medium";
+    if (body.thinking.type === "disabled") return "off";
+  }
+  return normalizeThinkingLevel(body?.reasoning?.effort);
+}
+
 function callId() {
   return "call_" + randomUUID().replace(/-/g, "").slice(0, 24);
 }
@@ -541,7 +564,8 @@ async function handleChat(request, response, body) {
   const requestedThinking =
     parsedModel.thinkingLevel ||
     normalizeThinkingLevel(body.thinking_level) ||
-    normalizeThinkingLevel(body.reasoning_effort);
+    normalizeThinkingLevel(body.reasoning_effort) ||
+    thinkingFromBody(body);
 
   if (!modelId) {
     return sendJson(
@@ -829,7 +853,7 @@ async function handleChat(request, response, body) {
     let text = String(result.text || "");
     if (!text.trim() && RETRY_EMPTY) {
       log("WARN", `request ${requestId} empty response; retrying once with a protocol reminder`);
-      const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
+      const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Do not emit XML, DSML, <｜DSML｜ ...>, <tool_call>, or any other tool-call markup. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
       const generation = await generateWithRotation(
         service,
         sessionId,
@@ -850,9 +874,19 @@ async function handleChat(request, response, body) {
     if (parsed.type === "final") {
       parsed = { ...parsed, text: applyStopSequence(parsed.text, stop) };
     }
+    const recoveredXml =
+      parsed.type !== "final" &&
+      parsed.type !== "empty" &&
+      /DSML|<tool_call\b|<function_call\b|<invoke\b/i.test(text);
+    if (recoveredXml) {
+      log(
+        "WARN",
+        `request ${requestId} recovered native XML/DSML tool call from model text`,
+      );
+    }
     log(
       "INFO",
-      `request ${requestId} response type=${parsed.type} chars=${(parsed.text || "").length} tools=${parsed.type === "tool_call" ? parsed.name : parsed.type === "tool_calls" ? parsed.calls.map((call) => call.name).join(",") : ""} durationMs=${Date.now() - startedAt}`,
+      `request ${requestId} response type=${parsed.type} chars=${(parsed.text || "").length} tools=${parsed.type === "tool_call" ? parsed.name : parsed.type === "tool_calls" ? parsed.calls.map((call) => call.name).join(",") : ""}${recoveredXml ? " via=xml" : ""} durationMs=${Date.now() - startedAt}`,
     );
     if (DEBUG) {
       log("DEBUG", `request ${requestId} response preview=${JSON.stringify(text.slice(0, 500))}`);
@@ -920,6 +954,33 @@ async function handleChat(request, response, body) {
     clearTimeout(timeout);
     if (sessionId) await deleteSession(service, sessionId);
   }
+}
+
+/**
+ * Pi's llama.cpp provider probes /props for each discovered model. Returning a
+ * template containing `enable_thinking` tells Pi that the model accepts an
+ * on/off thinking toggle. The bridge translates that toggle back into a normal
+ * OpenCode variant, so no client-side thinkingLevelMap is needed.
+ */
+const REASONING_CHAT_TEMPLATE =
+  "{% if enable_thinking %}reasoning enabled{% endif %}";
+
+async function handleProps(response, url) {
+  const modelId = String(url.searchParams.get("model") || "").trim();
+  let chatTemplate = "";
+  if (modelId) {
+    try {
+      const models = await discoverModels();
+      const model = models.find((entry) => entry.id === modelId);
+      if (model?.reasoning) chatTemplate = REASONING_CHAT_TEMPLATE;
+    } catch (error) {
+      log("WARN", `metadata lookup for /props?model=${modelId} failed: ${error.message}`);
+    }
+  }
+  sendJson(response, 200, {
+    models_autoload: false,
+    chat_template: chatTemplate,
+  });
 }
 
 async function handleModels(response) {
@@ -1015,6 +1076,9 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "GET" && (url.pathname === "/v1/models" || url.pathname === "/models")) {
       return await handleModels(response);
+    }
+    if (request.method === "GET" && (url.pathname === "/v1/props" || url.pathname === "/props")) {
+      return await handleProps(response, url);
     }
     const modelMatch = /^\/(?:v1\/)?models\/(.+)$/.exec(url.pathname);
     if (request.method === "GET" && modelMatch) {

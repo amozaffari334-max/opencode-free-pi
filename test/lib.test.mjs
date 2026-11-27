@@ -467,6 +467,25 @@ test("parseModelOutput accepts final answers, fences, and bare text", () => {
   assert.deepEqual(parseModelOutput("   "), { type: "empty", text: "" });
 });
 
+test("parseModelOutput repairs trailing commas without corrupting strings", () => {
+  assert.deepEqual(parseModelOutput('{"type":"final","text":"keep a,} and b,] intact",}'), {
+    type: "final",
+    text: "keep a,} and b,] intact",
+  });
+  const available = new Set(["bash"]);
+  assert.deepEqual(
+    parseModelOutput(
+      '{"type":"tool_call","name":"bash","arguments":{"command":"printf first\nprintf second",},}',
+      available,
+    ),
+    {
+      type: "tool_call",
+      name: "bash",
+      arguments: { command: "printf first\nprintf second" },
+    },
+  );
+});
+
 test("parseModelOutput accepts single, multiple, and bare tool calls", () => {
   const available = new Set(["read", "bash", "ls", "find"]);
 
@@ -539,6 +558,94 @@ test("parseModelOutput unwraps pi_tool_call and ignores unavailable bare tools",
   assert.deepEqual(parseModelOutput('{"name":"unknown","arguments":{}}', available), {
     type: "final",
     text: '{"name":"unknown","arguments":{}}',
+  });
+});
+
+test("parseModelOutput recovers native DSML tool calls", () => {
+  const available = new Set(["bash"]);
+  const raw = `<｜DSML｜ calls>
+<｜DSML｜ invoke name="bash">
+<｜DSML｜ parameter name="arguments" string="false">{"command":
+ "printf first
+ && printf second"}</｜DSML｜
+ parameter>
+ <｜DSML｜ parameter name="name" string="true">bash</｜DSML｜
+ parameter>
+ </｜DSML｜ invoke>
+ </｜DSML｜ calls>`;
+
+  assert.deepEqual(parseModelOutput(raw, available), {
+    type: "tool_call",
+    name: "bash",
+    arguments: { command: "printf first\n && printf second" },
+  });
+});
+
+test("parseModelOutput recovers named DSML parameters and multiple calls", () => {
+  const available = new Set(["bash", "read"]);
+  const raw = `<｜DSML｜ calls>
+<｜DSML｜ invoke name="read">
+<｜DSML｜ parameter name="path" string="true">package.json</｜DSML｜ parameter>
+</｜DSML｜ invoke>
+<｜DSML｜ invoke name="shell">
+<｜DSML｜ parameter name="command" string="true">pwd</｜DSML｜ parameter>
+</｜DSML｜ invoke>
+</｜DSML｜ calls>`;
+
+  assert.deepEqual(parseModelOutput(raw, available), {
+    type: "tool_calls",
+    calls: [
+      { name: "read", arguments: { path: "package.json" } },
+      { name: "bash", arguments: { command: "pwd" } },
+    ],
+  });
+});
+
+test("parseModelOutput recovers Anthropic and generic XML tool calls", () => {
+  const available = new Set(["read", "bash"]);
+  assert.deepEqual(
+    parseModelOutput(
+      `<function_calls><invoke name="read"><parameter name="path">README.md</parameter></invoke></function_calls>`,
+      available,
+    ),
+    { type: "tool_call", name: "read", arguments: { path: "README.md" } },
+  );
+  assert.deepEqual(
+    parseModelOutput(
+      `<tool_call><name>bash</name><arguments>{"command":"pwd"}</arguments></tool_call>`,
+      available,
+    ),
+    { type: "tool_call", name: "bash", arguments: { command: "pwd" } },
+  );
+  assert.deepEqual(
+    parseModelOutput(
+      `<tool_call>{"name":"read","arguments":{"path":"a.txt"}}</tool_call>`,
+      available,
+    ),
+    { type: "tool_call", name: "read", arguments: { path: "a.txt" } },
+  );
+});
+
+test("parseModelOutput leaves unknown XML tool names as text", () => {
+  const available = new Set(["read"]);
+  const raw = `<｜DSML｜ invoke name="not_a_tool"><｜DSML｜ parameter name="x">1</｜DSML｜ parameter></｜DSML｜ invoke>`;
+  assert.deepEqual(parseModelOutput(raw, available), { type: "final", text: raw });
+});
+
+test("parseModelOutput ignores truncated XML without crashing", () => {
+  const available = new Set(["bash"]);
+  const raw = `<｜DSML｜ invoke name="bash"><｜DSML｜ parameter name="command" string="true">pwd`;
+  assert.deepEqual(parseModelOutput(raw, available), { type: "final", text: raw });
+});
+
+test("parseModelOutput decodes XML entities and CDATA arguments", () => {
+  const available = new Set(["read"]);
+  const raw =
+    '<invoke name="read"><parameter name="path"><![CDATA[a&b.txt]]></parameter></invoke>';
+  assert.deepEqual(parseModelOutput(raw, available), {
+    type: "tool_call",
+    name: "read",
+    arguments: { path: "a&b.txt" },
   });
 });
 
@@ -618,6 +725,13 @@ test("toOpenAIModel exposes context and output limits under common aliases", () 
     max_completion_tokens: 32000,
   });
   assert.equal(model.supports_tools, true);
+  assert.deepEqual(model.status, { value: "loaded" });
+  assert.deepEqual(model.architecture, {
+    input_modalities: ["text"],
+    output_modalities: ["text"],
+    modality: "text->text",
+  });
+  assert.deepEqual(model.meta, { n_ctx: 200000, n_ctx_train: 200000 });
 });
 
 test("toOpenAIModel falls back to safe limits for incomplete models", () => {
@@ -652,6 +766,9 @@ test("responseFormatInstruction describes JSON modes and ignores text", () => {
 test("buildPrompt adds a response format instruction only when requested", () => {
   const plain = buildPrompt([{ role: "user", content: "hi" }], []);
   assert.doesNotMatch(plain, /<pi_response_format>/);
+  assert.match(plain, /Never emit XML, DSML/);
+  assert.match(plain, /<｜DSML｜ invoke>/);
+  assert.match(plain, /Do not wrap them in XML\/DSML tags/);
 
   const json = buildPrompt([{ role: "user", content: "hi" }], [], {
     responseFormat: { type: "json_object" },

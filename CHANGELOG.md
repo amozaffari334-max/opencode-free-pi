@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-11-27
+
+### Added
+
+- Native XML/DSML tool-call recovery. If a free model ignores the JSON
+  protocol and emits DeepSeek-style `<｜DSML｜ calls>` / `<｜DSML｜ invoke>`
+  markup, Anthropic-style `<function_calls><invoke>`, or generic
+  `<tool_call>` blocks, the bridge now converts the call into standard OpenAI
+  `tool_calls`. Works for streaming and non-streaming responses, multiple
+  calls, named parameters, `string="false"` attributes, CDATA, XML entities,
+  quoted attributes, and JSON arguments with raw line breaks. Unknown tool
+  names are left as text.
+- Explicit prompt hardening that forbids XML, DSML, and vendor-native
+  tool-call syntax, including in the empty-response retry prompt.
+- Zero-touch model discovery for Pi's built-in `llama.cpp` provider. The
+  bridge's `/models` response now includes llama.cpp router metadata
+  (`status.value`, `architecture`, `meta`, `reasoning`), and a new `/props`
+  endpoint reports `models_autoload` plus an `enable_thinking` chat template
+  for reasoning models. Setting only `LLAMA_BASE_URL` and `LLAMA_API_KEY`
+  makes Pi discover every live model without a `models.json`.
+- `chat_template_kwargs.enable_thinking`, plain `enable_thinking`,
+  `thinking.type`, and `reasoning.effort` are translated into the nearest live
+  OpenCode variant, so Pi's two-state llama.cpp thinking toggle works with
+  bridge models that expose any standard subset of levels.
+- `test/zero-touch.test.mjs` covers llama.cpp discovery metadata, `/props`
+  authentication, `chat_template_kwargs` clamping, and streaming plus
+  non-streaming DSML recovery against a mock OpenCode service.
+
+### Changed
+
+- `/v1/models` and `/v1/models/{id}` expose the same additional metadata, which
+  OpenAI clients ignore.
+- JSON repair now tolerates raw newlines and trailing commas inside model
+  output, improving recovery when a tool argument contains a multi-line shell
+  command.
+- Bridge version `2.6.0`.
+
 ## [2.5.0] - 2026-11-27
 
 ### Added
