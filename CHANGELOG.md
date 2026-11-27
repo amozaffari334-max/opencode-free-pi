@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-11-27
+
+### Added
+
+- Fully self-contained Codespace startup. `opencode-free/start-remote.sh` now
+  runs the idempotent bootstrap first, so the existing `postStartCommand` and
+  `~/.bashrc` hook install missing base tools, Node.js, OpenCode, Pi, and the
+  rotation stack without a devcontainer rebuild.
+- Portable Node.js installer for images without Node 22.19+. It downloads the
+  official Linux x64/arm64 build into `~/.local/node`, puts it first on `PATH`,
+  and persists the path through the shell hook. No sudo or rebuild is needed.
+- `start.sh` as the one-command entry point for a fresh or zipped checkout.
+- `opencode-free/package-codespace.sh` builds a self-contained zip with the
+  project source, `.devcontainer` configs, OpenCode Unlimited installer, and
+  Psiphon fallback binary. Live keys, logs, sessions, and caches are excluded;
+  first start generates fresh credentials.
+- `CODESPACE-QUICKSTART.md` and a no-lifecycle
+  `.devcontainer/empty-test/devcontainer.json` for verifying the zip in an
+  empty Codespace.
+- `npm start` and `npm run package:codespace` scripts.
+
+### Changed
+
+- The shell hook now adds `~/.local/node/bin` and the full startup path is
+  idempotent across stop/start. A normal stop/start no longer needs any manual
+  command, even if OpenCode, Pi, or the rotation stack were removed.
+- Bridge version `2.7.0`.
+
 ## [2.6.0] - 2026-11-27
 
 ### Added

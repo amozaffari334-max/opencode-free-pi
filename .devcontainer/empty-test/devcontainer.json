@@ -1,0 +1,5 @@
+{
+  "name": "opencode-free empty Codespace test",
+  "image": "mcr.microsoft.com/devcontainers/universal:6",
+  "remoteUser": "codespace"
+}

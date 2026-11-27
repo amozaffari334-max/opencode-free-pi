@@ -54,6 +54,16 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
+# Make every start self-contained. bootstrap.sh is idempotent; it installs
+# missing base tools, Node, OpenCode, Pi, and the rotation stack, restores the
+# persisted keys/config, and refreshes the shell hooks. Running it here means
+# the existing postStartCommand and ~/.bashrc hook need no devcontainer rebuild.
+if [ "${OPENCODE_FREE_SKIP_BOOTSTRAP:-0}" != "1" ]; then
+  if ! "$SCRIPT_DIR/bootstrap.sh" >/dev/null 2>>"$STARTUP_LOG"; then
+    log "warning: bootstrap did not complete; continuing with installed tools"
+  fi
+fi
+
 # Restore secrets/config after a rebuild, then keep the checkout copy current.
 persist_init
 restore_persisted_state

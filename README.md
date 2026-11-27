@@ -522,16 +522,24 @@ so `OPENCODE_FREE_HOST` does not need to change.
 
 #### Start everything automatically
 
-The repository includes `.devcontainer/devcontainer.json`. Its
-`postCreateCommand` runs `opencode-free/bootstrap.sh` once after the container
-is created, and its `postStartCommand` runs `opencode-free/start-remote.sh` on
-every start. Both scripts are idempotent and safe to run repeatedly.
+No devcontainer rebuild is required. The existing `postStartCommand` calls
+`opencode-free/start-remote.sh`, and that script now runs the idempotent
+`opencode-free/bootstrap.sh` first. The installed `~/.bashrc` and `~/.zshrc`
+hooks call the same path, so an interactive shell can also recover the whole
+stack.
 
-`bootstrap.sh` restores the saved API key, SSH key, public URL, Pi settings, and
-OpenCode config, then installs OpenCode, Pi, and OpenCode Unlimited only when
-they are missing. `start-remote.sh`:
+`bootstrap.sh`:
 
-- restores the same files and refreshes the backup
+- installs missing base tools (curl, git, tar, OpenSSH) when apt is available
+- installs a portable Node.js 22.19+ build under `~/.local/node` when the
+  image's Node is missing or too old
+- restores the saved API key, SSH key, public URL, Pi settings, and OpenCode
+  config
+- installs OpenCode, Pi, and OpenCode Unlimited only when they are missing
+- refreshes the shell hooks so later starts need no manual command
+
+`start-remote.sh` then:
+
 - starts WARP/Psiphon before OpenCode, then restarts OpenCode once if it was
   started before the rotating proxy existed
 - starts the OpenCode service if it is not already running
@@ -541,10 +549,10 @@ they are missing. `start-remote.sh`:
 - starts a reconnecting srv.us tunnel supervisor in the background
 - writes the public URL to `~/.pi/agent/srv.us-url`
 
-Run it manually at any time:
+Run the complete startup manually at any time:
 
 ```bash
-npm run start-remote
+npm start
 ```
 
 Check the result:
@@ -555,19 +563,44 @@ tail -20 ~/.pi/agent/srv.us-tunnel.log
 tail -20 ~/.pi/agent/opencode-free-startup.log
 ```
 
-A Codespace created before this `.devcontainer` was added needs one rebuild to
-pick up the lifecycle hooks. Run **Codespaces: Rebuild Container** from the
-Command Palette once. After that, every Codespace start runs the scripts without
-opening a terminal or blocking it. Without a rebuild, run
-`npm run start-remote` once after each start.
+#### Self-contained Codespace zip
 
-#### What survives a rebuild
+Build a zip that installs everything from scratch:
 
-Codespaces preserves and restores `/workspaces`, including the checkout, its
-git history, and the gitignored `.opencode-free/` directory. Everything under
-the container's `$HOME` is recreated. To keep the remote endpoint stable,
-`bootstrap.sh` stores these files in `.opencode-free/` and restores them when
-missing:
+```bash
+npm run package:codespace
+```
+
+The archive is written to
+`dist/opencode-free-pi-<version>-codespace.zip`. It includes the source, tests,
+the no-lifecycle `.devcontainer/empty-test` config, the OpenCode Unlimited
+installer, and the Psiphon fallback binary. It deliberately excludes live keys,
+logs, PID files, sessions, and caches, so a fresh copy generates its own API key
+and srv.us URL.
+
+Use it in any empty Codespace:
+
+```bash
+unzip -q opencode-free-pi-<version>-codespace.zip -d ~/opencode-free-pi
+cd ~/opencode-free-pi
+bash start.sh
+```
+
+`start.sh` installs missing tools and starts the stack. The first run can take
+several minutes. The shell hooks are installed during that run, so later
+interactive shells and normal Codespace starts recover automatically. See
+[CODESPACE-QUICKSTART.md](CODESPACE-QUICKSTART.md) for the short version.
+
+#### What survives stop, start, and rebuild
+
+A normal Codespace stop/start reuses the container, so installed binaries and
+`$HOME` are already present. The startup scripts still run on every start and
+recover anything that was removed.
+
+Codespaces also preserves `/workspaces`, including the checkout, its git
+history, and the gitignored `.opencode-free/` directory. If the container is
+rebuilt, `$HOME` is recreated, but the scripts restore these files from
+`.opencode-free/`:
 
 - `secrets/opencode-free-api-key` — the same bearer token keeps working
 - `secrets/id_ed25519{,.pub}` — the same srv.us URL after a rebuild
@@ -906,15 +939,16 @@ gh codespace ports -c "$CODESPACE_NAME" --json sourcePort,visibility,browseUrl
 
 **Automatic startup did not run**
 
-Existing Codespaces need one rebuild after `.devcontainer/devcontainer.json` is
-added. Run **Codespaces: Rebuild Container** once, or run the startup script
-manually after each start:
+A rebuild is not required. Run the full startup once to install the current
+scripts and shell hook:
 
 ```bash
-npm run start-remote
+npm start
 ```
 
-Check the startup and tunnel logs:
+After that, the `postStartCommand` and `~/.bashrc` hook do the same work on
+every start. If the hook is missing, `bootstrap.sh` adds it. Check the startup
+and tunnel logs:
 
 ```bash
 tail -30 ~/.pi/agent/opencode-free-startup.log
@@ -1001,7 +1035,7 @@ bridge 2.4.0.
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.6.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.7.0","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -1025,12 +1059,19 @@ integration test proves `reasoning_effort: "medium"` is clamped to the live
 llama.cpp catalog fields, `/props` authentication, thinking-toggle translation,
 and streaming plus non-streaming DSML recovery.
 
-### Rebuild persistence
+### Startup and persistence
 
 `bootstrap.sh --restore-only` was run with a temporary `HOME` and restored the
 same API key, SSH key, srv.us URL, Pi settings, and OpenCode config from
 `.opencode-free/`. The SSH key was then used by a reconnecting tunnel and the
 public URL remained unchanged.
+
+The self-contained startup path is tested in a separate empty Codespace created
+from `.devcontainer/empty-test/devcontainer.json`, which has no lifecycle
+commands. After uploading the zip, `bash start.sh` installed OpenCode, Pi, and
+the rotation stack, generated fresh keys, and started the bridge and tunnel.
+The Codespace was stopped and started again, and the shell hook recovered the
+stack without a rebuild or manual install.
 
 ### Thinking levels
 
@@ -1204,16 +1245,20 @@ not set
 ├── SECURITY.md
 ├── .editorconfig
 ├── .gitignore
+├── start.sh         One-command entry point for a fresh or zipped Codespace
+├── CODESPACE-QUICKSTART.md  Zip, stop/start, and zero-touch Pi instructions
 ├── .devcontainer/
-│   └── devcontainer.json Codespaces lifecycle hooks (postCreate + postStart)
+│   ├── devcontainer.json Codespaces lifecycle hooks (postCreate + postStart)
+│   └── empty-test/       No-lifecycle config for testing the zip from scratch
 ├── opencode-free/
 │   ├── index.ts     Pi extension: live provider registration, bridge lifecycle, commands
 │   ├── bridge.mjs   Loopback OpenAI-compatible HTTP/SSE server
 │   ├── lib.mjs      Live discovery, thinking maps, prompt builder, JSON parser
 │   ├── install.sh   Installs the extension into ~/.pi/agent/extensions/opencode-free
-│   ├── bootstrap.sh     Rebuild-safe tool install and state restore
+│   ├── bootstrap.sh     Idempotent tool install, Node fallback, and state restore
 │   ├── startup-lib.sh   Shared persistence, proxy, and shell-hook helpers
-│   ├── start-remote.sh  Idempotent OUC + bridge + srv.us startup
+│   ├── start-remote.sh  Bootstrap + OUC + bridge + srv.us startup
+│   ├── package-codespace.sh  Builds the self-contained zip
 │   └── srvus-tunnel.sh  Reconnecting srv.us tunnel supervisor
 └── test/
     ├── lib.test.mjs    Dependency-free unit tests for model filtering, thinking, and parsing

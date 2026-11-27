@@ -52,6 +52,110 @@ if [ "$RESTORE_ONLY" -eq 1 ]; then
   exit 0
 fi
 
+# A fresh Codespace image normally ships curl, git, tar, and OpenSSH. Install
+# anything missing before downloading Node, OpenCode, or Pi. This keeps the
+# zipped project usable even when the base image is minimal.
+ensure_base_tools() {
+  local -a missing=()
+  local command_name
+  for command_name in curl tar git ssh ssh-keygen; do
+    command -v "$command_name" >/dev/null 2>&1 || missing+=("$command_name")
+  done
+  if [ "${#missing[@]}" -eq 0 ]; then
+    return 0
+  fi
+
+  log "Installing missing base tools: ${missing[*]}"
+  if command -v apt-get >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+    sudo -n apt-get update -qq >>"$STARTUP_LOG" 2>&1 || true
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+      ca-certificates curl git openssh-client tar >>"$STARTUP_LOG" 2>&1 || true
+    hash -r
+  fi
+
+  for command_name in curl tar git ssh ssh-keygen; do
+    if ! command -v "$command_name" >/dev/null 2>&1; then
+      log "warning: required command '$command_name' is still missing"
+      return 1
+    fi
+  done
+  return 0
+}
+
+node_is_supported() {
+  local version major minor
+  version="$(node --version 2>/dev/null)" || return 1
+  version="${version#v}"
+  major="${version%%.*}"
+  minor="${version#*.}"
+  minor="${minor%%.*}"
+  case "$major" in ''|*[!0-9]*) return 1 ;; esac
+  case "$minor" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$major" -gt 22 ] || { [ "$major" -eq 22 ] && [ "$minor" -ge 19 ]; }
+}
+
+# Pi requires Node 22.19+. Use the image's Node when it is new enough;
+# otherwise install an official portable build under $HOME. This avoids sudo,
+# distro packages that are years behind, and any need to rebuild the container.
+ensure_node() {
+  local version="${OPENCODE_FREE_NODE_VERSION:-22.19.0}"
+  local arch root dir staging tarball
+
+  if node_is_supported; then
+    log "Node.js $(node --version) is installed"
+    return 0
+  fi
+  if [ -x "$HOME/.local/node/bin/node" ]; then
+    export PATH="$HOME/.local/node/bin:$PATH"
+    hash -r
+    if node_is_supported; then
+      log "Node.js $(node --version) is installed at $HOME/.local/node"
+      return 0
+    fi
+  fi
+
+  case "$(uname -m)" in
+    x86_64 | amd64) arch="x64" ;;
+    aarch64 | arm64) arch="arm64" ;;
+    *)
+      log "warning: cannot install portable Node.js on $(uname -m)"
+      return 1
+      ;;
+  esac
+
+  root="$HOME/.local/node"
+  dir="$HOME/.local/node-v$version"
+  tarball="$HOME/.cache/node-v$version-linux-$arch.tar.gz"
+
+  if [ ! -x "$dir/bin/node" ]; then
+    log "Installing portable Node.js $version (linux-$arch)"
+    mkdir -p "$HOME/.local" "$HOME/.cache"
+    if ! curl -fsSL --retry 3 --max-time 300 \
+      "https://nodejs.org/dist/v$version/node-v$version-linux-$arch.tar.gz" \
+      -o "$tarball" >>"$STARTUP_LOG" 2>&1; then
+      log "warning: Node.js download failed"
+      return 1
+    fi
+    staging="$(mktemp -d "$HOME/.local/node-install.XXXXXX")"
+    if ! tar -xzf "$tarball" -C "$staging" --strip-components=1 >>"$STARTUP_LOG" 2>&1; then
+      rm -rf "$staging"
+      log "warning: Node.js archive could not be extracted"
+      return 1
+    fi
+    rm -rf "$dir"
+    mv "$staging" "$dir"
+  fi
+
+  ln -sfn "$dir" "$root"
+  export PATH="$root/bin:$PATH"
+  hash -r
+  if ! node_is_supported; then
+    log "warning: portable Node.js installation is not usable"
+    return 1
+  fi
+  log "Installed Node.js $(node --version) at $root"
+}
+
 opencode_path() {
   if command -v opencode >/dev/null 2>&1; then
     command -v opencode
@@ -191,10 +295,17 @@ ensure_ouc() {
   fi
 }
 
+ensure_base_tools || true
+ensure_node || true
 ensure_opencode || true
 ensure_pi || true
 ensure_ouc || true
 persist_ouc_assets
 backup_persisted_state
+
+# Refresh the hooks after the installers and OUC assets exist so a new shell
+# can find portable Node and start the full stack.
+ensure_shell_hook "$HOME/.bashrc"
+ensure_shell_hook "$HOME/.zshrc"
 
 log "Bootstrap complete"

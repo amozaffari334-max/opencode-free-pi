@@ -208,6 +208,17 @@ ensure_shell_hook() {
   mkdir -p "$(dirname "$file")"
   touch "$file"
 
+  if ! grep -q "opencode-free: portable Node.js path" "$file" 2>/dev/null; then
+    cat >>"$file" <<'EOF'
+
+# opencode-free: portable Node.js path
+case ":$PATH:" in
+  *":$HOME/.local/node/bin:"*) ;;
+  *) export PATH="$HOME/.local/node/bin:$PATH" ;;
+esac
+EOF
+  fi
+
   if ! grep -q "opencode-free: tool paths" "$file" 2>/dev/null; then
     cat >>"$file" <<'EOF'
 
