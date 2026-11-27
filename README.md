@@ -83,7 +83,14 @@ OpenCode never executes a tool for Pi. Bridge inference is text-only.
 - **Stateless inference.** One fresh OpenCode session per Pi request, deleted
   afterward.
 - **Live recovery.** `/opencode-free refresh` re-fetches the catalog and
-  re-registers models without restarting Pi.
+  re-registers models without restarting Pi. A background watchdog restarts the
+  bridge after a crash, an uncaught exception, or `SIGKILL`, with exponential
+  backoff for crash loops. Both `start-remote.sh` and Pi's extension start or
+  adopt the watchdog instead of launching an unsupervised bridge.
+- **Injection-resistant prompts.** Every dynamic prompt section — system and
+  developer messages, tool schemas, conversation turns, and tool results — is
+  entity-escaped so untrusted text cannot close a section or inject protocol
+  instructions.
 
 ## Architecture
 
@@ -211,12 +218,13 @@ level the model does not have, Pi uses the nearest supported level.
    native tool call.
 6. The bridge reads the session-scoped events from OpenCode's global
    `/api/event` feed and matches every frame to its own session ID. Reasoning
-   deltas are forwarded immediately as `reasoning_content`; answer text is
-   buffered until the JSON envelope is complete.
-7. The bridge parses the JSON envelope:
+   deltas are forwarded immediately as `reasoning_content`. For a `final`
+   envelope, decoded `text` is also forwarded incrementally as `content`
+   deltas; tool-call envelopes stay fully buffered.
+7. The bridge parses the complete JSON envelope as the authoritative answer:
    - `{"type":"final","text":"..."}` becomes an assistant message.
    - `{"type":"tool_call",...}` or `{"type":"tool_calls",...}` becomes OpenAI
-     tool calls.
+     tool calls. Their names and arguments are never emitted as content.
 8. Pi executes the tool and sends a `tool` message back.
 9. The bridge creates the next inference request with the tool result.
 10. The session is deleted when the request finishes, including error, timeout,
@@ -529,7 +537,11 @@ levels available for the current model, and usage.
 | `OPENCODE_FREE_RETRY_EMPTY` | `1` | Retry an empty model response once (`0` disables) |
 | `OPENCODE_FREE_PROMPT_EVENTS` | `1` | Read `session.prompt` events for reasoning and live streaming (`0` forces legacy `session.generate`, which has no reasoning) |
 | `OPENCODE_FREE_DEBUG` | unset | Log reasoning/variant resolution and response previews; errors always go to stderr |
-| `OPENCODE_FREE_LOG` | `~/.pi/agent/opencode-free-bridge.log` | Log file |
+| `OPENCODE_FREE_LOG` | `~/.pi/agent/opencode-free-bridge.log` | Bridge log file |
+| `OPENCODE_FREE_WATCHDOG_LOG` | `~/.pi/agent/opencode-free-watchdog.log` | Bridge supervisor log file |
+| `OPENCODE_FREE_WATCHDOG_BACKOFF` | `1` | Initial restart delay in seconds after a bridge exit |
+| `OPENCODE_FREE_WATCHDOG_MAX_BACKOFF` | `30` | Maximum restart delay for a crash loop |
+| `OPENCODE_FREE_WATCHDOG_STABLE_SECONDS` | `30` | Uptime that resets the restart delay |
 | `OPENCODE_FREE_PROJECT_DIR` | `~/.pi/agent/opencode-free-project` | Dedicated OpenCode project that holds the `tool_choice: "none"` config |
 | `OPENCODE_SERVICE_FILE` | `~/.local/state/opencode/service.json` | Service descriptor |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi agent directory |
@@ -847,8 +859,8 @@ client libraries and gateways commonly rely on:
   `max_completion_tokens`, and `top_provider`.
 - Streaming SSE with a final `data: [DONE]`, plus usage in the last chunk when
   `stream_options.include_usage` is `true`. Reasoning arrives first as
-  `delta.reasoning_content`; answer text and tool calls follow after the JSON
-  envelope is complete.
+  `delta.reasoning_content`; final answer text streams as `delta.content` as it
+  is decoded. Tool calls are emitted only after the complete envelope parses.
 - OpenAI usage accounting with inclusive `prompt_tokens` and
   `completion_tokens`, prompt cache reads in
   `prompt_tokens_details.cached_tokens`, and hidden thinking in
@@ -953,6 +965,11 @@ to override the URL.
   running. `start-remote.sh` supervises it and reconnects every few seconds;
   after a Codespace restart, the `postStartCommand` hook starts it again. The
   URL does not change unless the SSH key changes.
+- `bridge-watchdog.sh` supervises the bridge. If the process exits for any
+  reason, including `kill -9`, it is restarted after a short delay. Crash loops
+  back off exponentially up to the configured maximum. A port already in use is
+  never preempted, so the watchdog waits instead of starting a duplicate.
+  Watchdog activity is appended to `OPENCODE_FREE_WATCHDOG_LOG`.
 - All remote clients share the Codespace's egress IP and therefore the same
   OpenCode free-tier quota.
 - For a private tunnel without public exposure, forward the page port to your
@@ -1110,15 +1127,26 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
   forward it to OpenCode.
 - Prompts, tool arguments, and tool results are not logged. Debug mode adds
   response previews and reasoning/variant details, not full transcripts.
+- System/developer messages, tool definitions, conversation turns, tool
+  results, and response-format schemas are escaped before they are inserted
+  into the bridge prompt. Text such as `</pi_conversation>` or
+  `<pi_response_protocol>` is data, not a new instruction section. Compaction
+  excerpts are escaped inside the summarizer wrapper, and the generated
+  summary is escaped again when it is reinserted as a system message.
 - OpenCode sessions are ephemeral and deleted after each request.
 - No third-party runtime dependencies means no supply-chain surface beyond Pi,
   OpenCode, and Node.js.
 
 ## Limitations
 
-- Reasoning streams live through SSE. Answer text is still buffered until the
-  complete JSON envelope can be parsed, so time-to-first-answer-token equals
-  full generation time; time-to-first-reasoning-token is normal model latency.
+- Reasoning and final-answer text stream live through SSE. A `final` envelope
+  streams its decoded `text` as it arrives. A `tool_call`/`tool_calls` envelope
+  remains fully buffered until the JSON is complete, because partial tool
+  arguments must never be mistaken for answer text. Plain-text (non-envelope)
+  model responses also fall back to a single buffered answer.
+- Streaming is a preview of the authoritative parsed answer. If a malformed
+  response mixes already-streamed final text with a tool call, the bridge ends
+  the stream with a `malformed_response` error instead of appending tool data.
 - OpenCode sessions are stateless here: one fresh session per Pi request, deleted
   afterward. Pi owns all conversation state.
 - The built-in `build` agent is required. OpenCode's free-tier gate rejects
@@ -1167,7 +1195,7 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passes 68/68, including mock-OpenCode integration tests that prove a
+`npm test` passes 87/87, including mock-OpenCode integration tests that prove a
 free-tier `429` triggers one `ouc hop`, a fresh session, and a successful retry,
 then returns `429` with `Retry-After` during the rotation cooldown. New 2.9.0
 tests prove reasoning is exposed as `reasoning_content`, streaming reasoning
@@ -1175,10 +1203,16 @@ arrives before content, frames from a foreign session are never forwarded, and
 a free-tier failure delivered as a prompt event rotates and retries. New 2.10.0
 tests prove `completion_tokens_details.reasoning_tokens` on non-streaming and
 metered streaming responses, inclusive completion totals, and that a plain
-stream never receives an unsolicited usage frame. Live 2.10.0 checks through
-the public srv.us tunnel verified the same payloads, and Pi 1.6.1 recorded the
-API's exact `input`, `output`, `cacheRead`, `reasoning`, and `totalTokens`
-counts without local estimation. Another
+stream never receives an unsolicited usage frame. New tests prove incremental
+`final.text` streaming across split escapes, surrogate pairs, and nested JSON;
+that tool-call text and arguments never enter `delta.content`; that malformed
+final-to-tool-call switches fail without leaking arguments; that prompt
+sections resist tag injection; and that the watchdog adopts an existing bridge,
+restarts a `SIGKILL`ed process, defers to an occupied port, and backs off during
+a crash loop. CI runs the same check and test commands on Node.js 22. Live
+2.10.0 checks through the public srv.us tunnel verified the same payloads, and
+Pi 1.6.1 recorded the API's exact `input`, `output`, `cacheRead`, `reasoning`,
+and `totalTokens` counts without local estimation. Another
 integration test proves `reasoning_effort: "medium"` is clamped to the live
 `high` variant instead of returning `400`. The newer tests cover ledger-based
 session ownership, the startup request gate, generated thinking-level aliases,

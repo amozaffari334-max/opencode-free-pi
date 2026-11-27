@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- True incremental final-answer streaming. The bridge decodes the model's JSON
+  envelope as `session.text.delta` events arrive and forwards the `final.text`
+  field as OpenAI `delta.content` chunks. JSON escapes, nested objects, and
+  surrogate pairs split across chunks are reconstructed before emission.
+  `tool_call` and `tool_calls` envelopes remain fully buffered until their
+  arguments are complete, so tool arguments are never exposed as answer text.
+- Stop sequences are enforced during incremental streaming, including a stop
+  string split across two upstream deltas.
+- A bridge watchdog (`opencode-free/bridge-watchdog.sh`). It adopts an existing
+  bridge when possible, restarts a crashed or `SIGKILL`ed process within
+  seconds, refuses to start a duplicate when the port is occupied, and applies
+  exponential backoff to startup crash loops.
+- GitHub Actions CI (`.github/workflows/test.yml`) runs `npm run check` and
+  `npm test` on Node.js 22 for pushes and pull requests to `main`, with npm
+  caching and a committed lockfile.
+
+### Security
+
+- Dynamic prompt sections are entity-escaped before interpolation into
+  `<pi_system_prompt>`, `<pi_tools>`, `<pi_conversation>`, and
+  `<pi_response_format>`. Untrusted system/developer messages, tool schemas,
+  conversation text, tool results, and response schemas can no longer close a
+  wrapper or inject a fake protocol section. Escaping `&` first also prevents
+  pre-encoded entities from being decoded twice. Compaction excerpts are
+  escaped inside the summarizer wrapper, and the returned summary is escaped
+  again when it is reinserted as a system message.
+
+### Changed
+
+- `start-remote.sh` and Pi's extension launch the watchdog instead of starting
+  `bridge.mjs` directly. The extension waits for an already-running watchdog
+  instead of racing it with a second unsupervised bridge. `install.sh` installs
+  the watchdog and stops the old supervisor before replacing bridge files.
+- Malformed model output that mixes already-streamed final text with a tool call
+  now ends with a `malformed_response` stream error rather than appending tool
+  data.
+
 ## [2.10.0] - 2026-11-27
 
 ### Added

@@ -48,6 +48,63 @@ test("start-remote waits for the live model catalog before reporting ready", () 
   assert.match(startRemote, /Model catalog is ready/);
 });
 
+test("start-remote launches the watchdog instead of the bridge directly", () => {
+  const startRemote = read("opencode-free/start-remote.sh");
+  const install = read("opencode-free/install.sh");
+  const packageJson = JSON.parse(read("package.json"));
+
+  assert.match(startRemote, /bridge-watchdog\.sh/);
+  assert.match(startRemote, /watchdog_running/);
+  assert.match(startRemote, /OPENCODE_FREE_BRIDGE_ENTRY/);
+  assert.doesNotMatch(startRemote, /nohup node "\$DEST\/bridge\.mjs"/);
+  assert.ok(
+    startRemote.indexOf("Starting bridge watchdog") <
+      startRemote.indexOf("if ! bridge_healthy;"),
+    "the watchdog must start before the bridge health check",
+  );
+
+  assert.match(install, /bridge-watchdog\.sh/);
+  assert.match(install, /WATCHDOG_PID_FILE/);
+  assert.match(install, /chmod 755[^\n]*bridge-watchdog\.sh/);
+  assert.match(packageJson.scripts.check, /bridge-watchdog\.sh/);
+});
+
+test("Pi extension starts and stops the bridge watchdog", () => {
+  const index = read("opencode-free/index.ts");
+  assert.match(index, /bridge-watchdog\.sh/);
+  assert.match(index, /WATCHDOG_PID_FILE/);
+  assert.match(index, /isWatchdogPid/);
+  assert.match(index, /runningPid\(WATCHDOG_PID_FILE, isWatchdogPid\)/);
+  assert.match(index, /spawn\("bash", \[WATCHDOG_SCRIPT\]/);
+  assert.match(index, /OPENCODE_FREE_BRIDGE_ENTRY: bridgePath/);
+  assert.match(index, /await stopSupervisor\(\)/);
+  assert.match(index, /Never race the supervisor/);
+  assert.ok(
+    index.indexOf("runningPid(WATCHDOG_PID_FILE, isWatchdogPid)") <
+      index.indexOf('spawn("bash", [WATCHDOG_SCRIPT]'),
+    "the extension must wait for a running watchdog before starting one",
+  );
+});
+
+test("CI runs checks and tests on Node 22 for main", () => {
+  const workflow = read(".github/workflows/test.yml");
+  assert.match(workflow, /^on:/m);
+  assert.match(workflow, /^  push:/m);
+  assert.match(workflow, /^  pull_request:/m);
+  assert.match(workflow, /branches: \[main\]/);
+  assert.match(workflow, /runs-on: ubuntu-latest/);
+  assert.match(workflow, /actions\/checkout@v4/);
+  assert.match(workflow, /actions\/setup-node@v4/);
+  assert.match(workflow, /node-version: 22/);
+  assert.match(workflow, /cache: npm/);
+  assert.match(workflow, /npm ci/);
+  assert.match(workflow, /npm run check/);
+  assert.match(workflow, /npm test/);
+
+  const lockfile = JSON.parse(read("package-lock.json"));
+  assert.equal(lockfile.lockfileVersion, 3);
+});
+
 test("packaged zip excludes live secrets and includes the rotation assets", () => {
   const packager = read("opencode-free/package-codespace.sh");
   assert.match(packager, /ouc-src/);

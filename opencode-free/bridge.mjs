@@ -26,9 +26,11 @@ import {
   buildPrompt,
   contentToText,
   contextOverflowMessage,
+  createIncrementalEnvelopeParser,
   createSessionId,
   discoverFreeModels,
   discoverModels,
+  escapePromptSection,
   estimateTextTokens,
   fetchModels,
   findCompactionCut,
@@ -409,11 +411,73 @@ function baseChunk(id, model) {
   };
 }
 
+function normalizeStopSequences(stop) {
+  const values = Array.isArray(stop) ? stop : [stop];
+  return values.filter((entry) => typeof entry === "string" && entry.length > 0);
+}
+
+function earliestStopIndex(text, sequences) {
+  let cut = -1;
+  for (const sequence of sequences) {
+    const index = text.indexOf(sequence);
+    if (index >= 0 && (cut === -1 || index < cut)) cut = index;
+  }
+  return cut;
+}
+
+/**
+ * Hold back the longest possible stop-sequence prefix while streaming. This
+ * lets a stop sequence that spans two upstream chunks match before any of its
+ * characters reach the client.
+ */
+function createStopFilter(stop) {
+  const sequences = normalizeStopSequences(stop);
+  const hold = sequences.reduce((longest, sequence) => Math.max(longest, sequence.length), 0) - 1;
+  let pending = "";
+  let stopped = false;
+
+  return {
+    push(delta) {
+      if (stopped || !delta) return "";
+      pending += delta;
+      const index = earliestStopIndex(pending, sequences);
+      if (index >= 0) {
+        const output = pending.slice(0, index);
+        pending = "";
+        stopped = true;
+        return output;
+      }
+      if (hold <= 0) {
+        const output = pending;
+        pending = "";
+        return output;
+      }
+      if (pending.length <= hold) return "";
+      const output = pending.slice(0, pending.length - hold);
+      pending = pending.slice(-hold);
+      return output;
+    },
+    finish() {
+      if (stopped) {
+        pending = "";
+        return "";
+      }
+      const index = earliestStopIndex(pending, sequences);
+      const output = index >= 0 ? pending.slice(0, index) : pending;
+      pending = "";
+      stopped = true;
+      return output;
+    },
+  };
+}
+
 function createStreamWriter(response, id, model, options = {}) {
   const base = baseChunk(id, model);
   const includeUsage = options.includeUsage === true;
+  const stopFilter = createStopFilter(options.stop);
   let started = false;
   let reasoningEmitted = "";
+  let textEmitted = "";
 
   const start = () => {
     if (started || response.writableEnded || response.destroyed) return;
@@ -430,8 +494,19 @@ function createStreamWriter(response, id, model, options = {}) {
     });
   };
 
+  const emitContent = (text) => {
+    if (!text) return;
+    textEmitted += text;
+    for (const chunk of chunkText(text)) {
+      sse(response, {
+        ...base,
+        choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
+      });
+    }
+  };
+
   // Reasoning deltas arrive before the final JSON envelope, so they can be
-  // forwarded immediately. Text is buffered until it can be parsed safely.
+  // forwarded immediately.
   const reasoning = (delta) => {
     if (!delta || response.writableEnded || response.destroyed) return;
     start();
@@ -446,6 +521,15 @@ function createStreamWriter(response, id, model, options = {}) {
         },
       ],
     });
+  };
+
+  // Answer text is decoded live by createIncrementalEnvelopeParser. Tool-call
+  // envelopes never call this path; their arguments stay buffered until the
+  // complete JSON has been parsed.
+  const text = (delta) => {
+    if (!delta || response.writableEnded || response.destroyed) return;
+    start();
+    emitContent(stopFilter.push(delta));
   };
 
   const finish = (parsed, usage, finalReasoning = "") => {
@@ -474,6 +558,17 @@ function createStreamWriter(response, id, model, options = {}) {
     }
 
     if (parsed.type === "tool_call" || parsed.type === "tool_calls") {
+      if (textEmitted) {
+        // A malformed model response mixed final text with a tool call. Never
+        // append tool-call arguments after already-streamed content.
+        fail({
+          message:
+            "The model returned a malformed response that mixed final text with a tool call.",
+          type: "server_error",
+          code: "malformed_response",
+        });
+        return;
+      }
       const calls = parsed.type === "tool_call" ? [parsed] : parsed.calls;
       calls.forEach((call, index) => {
         sse(response, {
@@ -504,11 +599,13 @@ function createStreamWriter(response, id, model, options = {}) {
         choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
       });
     } else {
-      for (const chunk of chunkText(parsed.text || "")) {
-        sse(response, {
-          ...base,
-          choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
-        });
+      emitContent(stopFilter.finish());
+      const finalText = applyStopSequence(parsed.text || "", options.stop);
+      // The authoritative answer normally extends the streamed preview. If a
+      // malformed envelope produced a different answer, do not duplicate or
+      // retract bytes that already reached the client.
+      if (finalText.startsWith(textEmitted)) {
+        emitContent(finalText.slice(textEmitted.length));
       }
       sse(response, {
         ...base,
@@ -543,7 +640,7 @@ function createStreamWriter(response, id, model, options = {}) {
     return true;
   };
 
-  return { start, reasoning, finish, fail, isStarted: () => started };
+  return { start, reasoning, text, finish, fail, isStarted: () => started };
 }
 
 function writeCompletion(response, id, model, parsed, usage, reasoning) {
@@ -894,6 +991,9 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
     cost: 0,
     terminal: null,
   };
+  const outputStarted = () =>
+    Boolean(options.outputStarted?.()) ||
+    Boolean(options.onReasoningDelta && state.reasoning);
   // Deltas and durable boundaries are keyed by assistant message and ordinal.
   // A single step normally has one block, but providers may emit several; the
   // durable `*.ended` text replaces only its own block, never the whole answer.
@@ -964,6 +1064,7 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
               const fragment = fragmentFor(event.data);
               fragment.textDelta += event.data.delta;
               state.text += event.data.delta;
+              if (options.onTextDelta) options.onTextDelta(event.data.delta);
             }
             break;
           case "session.text.ended":
@@ -979,10 +1080,9 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
           case "session.execution.failed": {
             if (!state.terminal) {
               const error = eventFailure(event);
-              // Only reasoning already written to the client makes a retry
-              // unsafe. Text is buffered, and non-streaming callers receive
-              // nothing until the whole envelope is parsed.
-              if (options.onReasoningDelta && state.reasoning) error.outputStarted = true;
+              // Never retry after any bytes have reached the client. Answer
+              // text may now stream before the envelope is complete.
+              error.outputStarted = outputStarted();
               state.terminal = { ok: false, error };
             }
             resolveTerminal();
@@ -992,7 +1092,7 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
             if (!state.terminal) {
               const error = new Error("OpenCode generation was interrupted");
               error.code = "interrupted";
-              if (options.onReasoningDelta && state.reasoning) error.outputStarted = true;
+              error.outputStarted = outputStarted();
               state.terminal = { ok: false, error };
             }
             resolveTerminal();
@@ -1009,7 +1109,7 @@ async function generateViaPrompt(service, sessionId, prompt, signal, options = {
                 "OpenCode attempted to execute a native tool. Bridge inference is text-only and Pi executes every tool.",
               );
               error.code = "native_tool_attempted";
-              error.outputStarted = Boolean(options.onReasoningDelta && state.reasoning);
+              error.outputStarted = outputStarted();
               state.terminal = { ok: false, error };
             }
             resolveTerminal();
@@ -1161,6 +1261,9 @@ async function generateWithRotation(
     }
 
     await deleteSession(service, sessionId);
+    // The first session produced no streamed output, so any partially decoded
+    // envelope belongs to the discarded attempt.
+    if (options.onRetry) options.onRetry();
     const nextSessionId = await createSession(service, model, variant, projectDirectory);
     log("INFO", `rate limit retry on fresh egress; opencodeSession=${nextSessionId}`);
     try {
@@ -1235,9 +1338,13 @@ function serializeMessagesForSummary(messages) {
 }
 
 function buildSummaryPrompt(text, label) {
+  // The excerpt is conversation history and therefore untrusted. Escape it so
+  // a message cannot close the wrapper and replace the summarizer's rules.
+  const excerpt = escapePromptSection(text);
+  const task = escapePromptSection(label);
   return `You are the compaction model for Pi Coding Agent. Summarize the conversation excerpt below so another model can continue the work without seeing the original messages.
 
-Task: ${label}
+Task: ${task}
 
 Preserve, in plain text:
 - the user's goals, requirements, and constraints
@@ -1248,7 +1355,7 @@ Preserve, in plain text:
 Do not invent facts. Do not call tools. Return only the summary text, with no JSON envelope, no markdown fences, and no commentary about these instructions.
 
 <conversation_excerpt>
-${text}
+${excerpt}
 </conversation_excerpt>`;
 }
 
@@ -1759,11 +1866,25 @@ async function handleChat(request, response, body) {
   const streamWriter = wantsStream
     ? createStreamWriter(response, requestId, modelId, {
         includeUsage: includeStreamUsage,
+        stop,
+      })
+    : null;
+  const envelopeParser = streamWriter
+    ? createIncrementalEnvelopeParser({
+        onTextDelta: (delta) => streamWriter.text(delta),
       })
     : null;
   const reasoningStream = streamWriter
     ? (delta) => streamWriter.reasoning(delta)
     : null;
+  const generationOptions = {
+    onReasoningDelta: reasoningStream,
+  };
+  if (envelopeParser) {
+    generationOptions.onTextDelta = (delta) => envelopeParser.push(delta);
+    generationOptions.outputStarted = () => Boolean(streamWriter?.isStarted());
+    generationOptions.onRetry = () => envelopeParser.reset();
+  }
   let clientClosed = false;
   const onClientClose = () => {
     if (response.writableEnded) return;
@@ -1805,7 +1926,7 @@ async function handleChat(request, response, body) {
         model,
         variant,
         projectDirectory,
-        { onReasoningDelta: reasoningStream },
+        generationOptions,
       );
       result = generation.result;
       sessionId = generation.sessionId;
@@ -1819,6 +1940,7 @@ async function handleChat(request, response, body) {
           log("DEBUG", `request ${requestId} retry reasoning_effort: '(omitted)'`);
         }
         await deleteSession(service, sessionId);
+        if (envelopeParser) envelopeParser.reset();
         reasoningEffort = null;
         variant = undefined;
         sessionId = await createSession(service, model, undefined, projectDirectory);
@@ -1831,7 +1953,7 @@ async function handleChat(request, response, body) {
           model,
           undefined,
           projectDirectory,
-          { onReasoningDelta: reasoningStream },
+          generationOptions,
         );
         result = generation.result;
         sessionId = generation.sessionId;
@@ -1849,6 +1971,7 @@ async function handleChat(request, response, body) {
       // session.prompt records the first user message in history. Start the
       // retry in a fresh session so the model does not see the empty attempt.
       await deleteSession(service, sessionId);
+      if (envelopeParser) envelopeParser.reset();
       sessionId = await createSession(service, model, variant, projectDirectory);
       const generation = await generateWithRotation(
         service,
@@ -1859,7 +1982,7 @@ async function handleChat(request, response, body) {
         model,
         variant,
         projectDirectory,
-        { onReasoningDelta: reasoningStream },
+        generationOptions,
       );
       result = generation.result;
       sessionId = generation.sessionId;
@@ -1867,6 +1990,13 @@ async function handleChat(request, response, body) {
     }
 
     const usage = toOpenAIUsage(result.tokens);
+    const envelope = envelopeParser ? envelopeParser.finish() : null;
+    if (envelope?.conflict) {
+      log(
+        "WARN",
+        `request ${requestId} incremental parser saw conflicting response types; final parser remains authoritative`,
+      );
+    }
     let parsed = parseModelOutput(text, availableToolNames);
     if (parsed.type === "final") {
       parsed = { ...parsed, text: applyStopSequence(parsed.text, stop) };
@@ -2160,9 +2290,13 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("uncaughtException", (error) => {
   log("ERROR", `uncaughtException: ${error.stack || error.message}`);
+  // Exit so the watchdog can start a clean process instead of leaving the
+  // bridge alive in an undefined state.
+  process.exit(1);
 });
 process.on("unhandledRejection", (error) => {
   log("ERROR", `unhandledRejection: ${error?.stack || error}`);
+  process.exit(1);
 });
 
 server.listen(BRIDGE_PORT, BRIDGE_BIND_HOST, () => {

@@ -668,12 +668,29 @@ function parseMaybeJson(value) {
 }
 
 /**
- * Build the single inference prompt sent to OpenCode's session.generate.
+ * Encode one dynamic prompt section so it cannot terminate its XML-like
+ * wrapper or start a new protocol section. The model still sees the original
+ * text after HTML decoding, including any JSON or markup it contains.
+ *
+ * Escape `&` first so a payload containing an entity such as `&lt;` cannot be
+ * decoded a second time into a real delimiter.
+ */
+export function escapePromptSection(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Build the single inference prompt sent to OpenCode's session.prompt.
  *
  * OpenCode's build agent is the only agent trusted by the free-tier gate, and
  * its own system prompt is coding-oriented. The protocol below overrides it:
  * the model may only return one JSON object describing either a final answer
- * or a Pi tool call. Pi executes every tool.
+ * or a Pi tool call. Pi executes every tool. Every dynamic section is escaped
+ * so untrusted prompts, tool schemas, and tool results cannot break out of
+ * their wrapper and replace the protocol.
  */
 export function buildPrompt(messages, tools, options = {}) {
   const systemParts = [];
@@ -731,10 +748,16 @@ export function buildPrompt(messages, tools, options = {}) {
     )
     .filter((tool) => tool.name);
 
-  const systemText = systemParts.join("\n\n");
-  const toolText = JSON.stringify(toolDefs, null, 2);
-  const conversationText = JSON.stringify(conversation, null, 2);
-  const formatInstruction = responseFormatInstruction(options.responseFormat);
+  // Every dynamic section is untrusted input: system/developer prompts, tool
+  // descriptions and schemas, conversation messages, tool results, and the
+  // caller-supplied response schema. Escape each one before interpolation so
+  // no value can close a wrapper tag and inject a new protocol instruction.
+  const systemText = escapePromptSection(systemParts.join("\n\n"));
+  const toolText = escapePromptSection(JSON.stringify(toolDefs, null, 2));
+  const conversationText = escapePromptSection(JSON.stringify(conversation, null, 2));
+  const formatInstruction = escapePromptSection(
+    responseFormatInstruction(options.responseFormat),
+  );
 
   return `STOP. Native tools are DISABLED in this environment. You are the inference backend for Pi Coding Agent. Pi is the harness: it owns the conversation, the tools, and the UI. You must not call native tools, execute commands, read files, or edit anything yourself. You only decide the next action and return it as JSON. Pi will execute any tool you request and send the result back to you.
 
@@ -1453,6 +1476,519 @@ export function parseModelOutput(text, availableToolNames = new Set()) {
   // final answer that is not JSON. Prefer a recognizable tool call; otherwise
   // return the raw text so the user still sees the model's answer.
   return { type: "final", text: raw };
+}
+
+const HIGH_SURROGATE_MIN = 0xd800;
+const HIGH_SURROGATE_MAX = 0xdbff;
+const LOW_SURROGATE_MIN = 0xdc00;
+const LOW_SURROGATE_MAX = 0xdfff;
+
+/**
+ * Incrementally decode the visible text from a JSON protocol envelope.
+ *
+ * Only the `text` field of a `{"type":"final",...}` envelope is emitted. A
+ * `tool_call`/`tool_calls` envelope is buffered in full, so no part of a tool
+ * name or argument object can leak into the content stream. The parser waits
+ * for the top-level `type` if it appears after `text`, and tolerates a leading
+ * markdown fence, arbitrary chunk boundaries, JSON escapes, and surrogate
+ * pairs split across chunks.
+ *
+ * The bridge still runs the completed answer through `parseModelOutput` as the
+ * authoritative parser. This class is a live preview mechanism, not a second
+ * response parser.
+ *
+ * @param {{ onTextDelta?: (text: string) => void }} options
+ */
+export function createIncrementalEnvelopeParser(options = {}) {
+  const onTextDelta =
+    typeof options.onTextDelta === "function" ? options.onTextDelta : null;
+
+  let buffer = "";
+  let pos = 0;
+  let state = "leading";
+  let key = null;
+  let type = null;
+  let typeSeen = false;
+  let textSeen = false;
+  let complete = false;
+  let invalid = false;
+  let conflict = false;
+  let pendingText = "";
+  let emittedText = "";
+  let streamed = false;
+
+  // One JSON string value at a time.
+  let stringTarget = null;
+  let stringValue = "";
+  let stringOpened = false;
+  let stringEscape = false;
+  let unicodeDigits = null;
+  let pendingSurrogate = "";
+  let delivery = "";
+
+  // A non-text value is skipped without being decoded. `skipScalarPartial`
+  // distinguishes an empty value (invalid) from a number or literal that ended
+  // exactly at a chunk boundary and still needs its delimiter.
+  let skipStack = [];
+  let skipString = false;
+  let skipEscape = false;
+  let skipScalarPartial = false;
+
+  const reset = () => {
+    buffer = "";
+    pos = 0;
+    state = "leading";
+    key = null;
+    type = null;
+    typeSeen = false;
+    textSeen = false;
+    complete = false;
+    invalid = false;
+    conflict = false;
+    pendingText = "";
+    emittedText = "";
+    streamed = false;
+    stringTarget = null;
+    stringValue = "";
+    stringOpened = false;
+    stringEscape = false;
+    unicodeDigits = null;
+    pendingSurrogate = "";
+    delivery = "";
+    skipStack = [];
+    skipString = false;
+    skipEscape = false;
+    skipScalarPartial = false;
+  };
+
+  const flushDelivery = () => {
+    if (!delivery) return;
+    const chunk = delivery;
+    delivery = "";
+    if (onTextDelta) onTextDelta(chunk);
+  };
+
+  const deliverDecoded = (text) => {
+    if (!text) return;
+    if (stringTarget === "text") {
+      if (type === "final") {
+        emittedText += text;
+        streamed = true;
+        delivery += text;
+      } else if (!typeSeen) {
+        // The type may legally appear after text. Hold the decoded value until
+        // the envelope identifies itself instead of streaming it optimistically.
+        pendingText += text;
+      }
+      return;
+    }
+    if (stringTarget === "key" || stringTarget === "type") {
+      stringValue += text;
+    }
+  };
+
+  const appendDecodedChar = (char) => {
+    if (!char) return;
+    const code = char.charCodeAt(0);
+    if (pendingSurrogate) {
+      if (code >= LOW_SURROGATE_MIN && code <= LOW_SURROGATE_MAX) {
+        const pair = pendingSurrogate + char;
+        pendingSurrogate = "";
+        deliverDecoded(pair);
+        return;
+      }
+      const held = pendingSurrogate;
+      pendingSurrogate = "";
+      deliverDecoded(held);
+    }
+    if (code >= HIGH_SURROGATE_MIN && code <= HIGH_SURROGATE_MAX) {
+      pendingSurrogate = char;
+      return;
+    }
+    deliverDecoded(char);
+  };
+
+  const flushSurrogate = () => {
+    if (!pendingSurrogate) return;
+    const held = pendingSurrogate;
+    pendingSurrogate = "";
+    deliverDecoded(held);
+  };
+
+  const flushPendingText = () => {
+    if (!pendingText) return;
+    const text = pendingText;
+    pendingText = "";
+    if (type === "final") {
+      emittedText += text;
+      streamed = true;
+      delivery += text;
+    }
+  };
+
+  const handleType = (value) => {
+    if (!typeSeen) {
+      typeSeen = true;
+      type = value;
+    } else if (type !== value) {
+      // Duplicate top-level type keys are invalid protocol. The first value is
+      // authoritative so a late `tool_call` cannot turn already streamed text
+      // into a tool-call payload.
+      conflict = true;
+    }
+
+    if (type === "final") {
+      flushPendingText();
+    } else {
+      pendingText = "";
+    }
+  };
+
+  const closeString = () => {
+    flushSurrogate();
+    const target = stringTarget;
+    const value = stringValue;
+    stringTarget = null;
+    stringValue = "";
+    stringOpened = false;
+
+    if (target === "key") {
+      key = value;
+      state = "expectColon";
+      return;
+    }
+    if (target === "type") {
+      handleType(value);
+      state = "expectCommaOrEnd";
+      return;
+    }
+    if (target === "text") {
+      state = "expectCommaOrEnd";
+      return;
+    }
+    state = "expectCommaOrEnd";
+  };
+
+  const processString = () => {
+    if (!stringOpened) {
+      if (buffer[pos] !== '"') {
+        invalid = true;
+        return;
+      }
+      stringOpened = true;
+      pos += 1;
+    }
+
+    while (pos < buffer.length) {
+      const char = buffer[pos];
+
+      if (unicodeDigits !== null) {
+        if (!/[0-9a-f]/i.test(char)) {
+          invalid = true;
+          return;
+        }
+        unicodeDigits += char;
+        pos += 1;
+        if (unicodeDigits.length === 4) {
+          const code = Number.parseInt(unicodeDigits, 16);
+          unicodeDigits = null;
+          appendDecodedChar(String.fromCharCode(code));
+        }
+        continue;
+      }
+
+      if (stringEscape) {
+        stringEscape = false;
+        pos += 1;
+        if (char === "u") {
+          unicodeDigits = "";
+          continue;
+        }
+        const escaped =
+          char === "b"
+            ? "\b"
+            : char === "f"
+              ? "\f"
+              : char === "n"
+                ? "\n"
+                : char === "r"
+                  ? "\r"
+                  : char === "t"
+                    ? "\t"
+                    : char;
+        appendDecodedChar(escaped);
+        continue;
+      }
+
+      if (char === "\\") {
+        stringEscape = true;
+        pos += 1;
+        continue;
+      }
+      if (char === '"') {
+        pos += 1;
+        closeString();
+        return;
+      }
+
+      // parseJsonLoose repairs raw control characters inside strings, so keep
+      // them rather than ending the preview at the first one.
+      appendDecodedChar(char);
+      pos += 1;
+    }
+  };
+
+  const processSkip = () => {
+    while (pos < buffer.length) {
+      const char = buffer[pos];
+      if (skipString) {
+        pos += 1;
+        if (skipEscape) {
+          skipEscape = false;
+          continue;
+        }
+        if (char === "\\") {
+          skipEscape = true;
+          continue;
+        }
+        if (char === '"') {
+          skipString = false;
+          if (skipStack.length === 0) {
+            state = "expectCommaOrEnd";
+            return;
+          }
+        }
+        continue;
+      }
+
+      pos += 1;
+      if (char === '"') {
+        skipString = true;
+        continue;
+      }
+      if (char === "{" || char === "[") {
+        skipStack.push(char);
+        continue;
+      }
+      if (char === "}" || char === "]") {
+        skipStack.pop();
+        if (skipStack.length === 0) {
+          state = "expectCommaOrEnd";
+          return;
+        }
+      }
+    }
+  };
+
+  const processSkipScalar = () => {
+    const start = pos;
+    while (pos < buffer.length && !/[\s,}\]]/.test(buffer[pos])) pos += 1;
+    if (pos < buffer.length) {
+      if (pos === start && !skipScalarPartial) {
+        // A delimiter cannot start a scalar value.
+        invalid = true;
+        return;
+      }
+      skipScalarPartial = false;
+      state = "expectCommaOrEnd";
+      return;
+    }
+    // The scalar may continue in the next chunk. Wait for a delimiter before
+    // declaring it complete, otherwise `12` + `3` becomes two invalid values.
+    if (pos > start) skipScalarPartial = true;
+  };
+
+  const processLeading = () => {
+    while (pos < buffer.length) {
+      const char = buffer[pos];
+      if (char === "\uFEFF" || /\s/.test(char)) {
+        pos += 1;
+        continue;
+      }
+      if (char === "`") {
+        const newline = buffer.indexOf("\n", pos);
+        if (newline === -1) return;
+        const line = buffer.slice(pos, newline).trim();
+        if (!/^```(?:json)?$/i.test(line)) {
+          invalid = true;
+          return;
+        }
+        pos = newline + 1;
+        continue;
+      }
+      if (char === "{") {
+        pos += 1;
+        state = "expectKeyOrEnd";
+        return;
+      }
+      // Plain prose is handled by parseModelOutput at the end; do not stream
+      // it because it could later turn out to contain an embedded tool call.
+      invalid = true;
+      return;
+    }
+  };
+
+  const skipWhitespace = () => {
+    while (pos < buffer.length && /\s/.test(buffer[pos])) pos += 1;
+  };
+
+  const process = () => {
+    while (!complete && !invalid) {
+      const before = pos;
+
+      if (state === "leading") {
+        processLeading();
+        if (pos === before && !complete && !invalid) break;
+        continue;
+      }
+
+      if (state === "expectKeyOrEnd") {
+        skipWhitespace();
+        if (pos >= buffer.length) break;
+        const char = buffer[pos];
+        if (char === "}") {
+          pos += 1;
+          complete = true;
+          break;
+        }
+        if (char !== '"') {
+          invalid = true;
+          break;
+        }
+        stringTarget = "key";
+        stringValue = "";
+        stringOpened = false;
+        stringEscape = false;
+        unicodeDigits = null;
+        state = "string";
+        continue;
+      }
+
+      if (state === "expectColon") {
+        skipWhitespace();
+        if (pos >= buffer.length) break;
+        if (buffer[pos] !== ":") {
+          invalid = true;
+          break;
+        }
+        pos += 1;
+        state = "expectValue";
+        continue;
+      }
+
+      if (state === "expectValue") {
+        skipWhitespace();
+        if (pos >= buffer.length) break;
+        const char = buffer[pos];
+        if (char === '"') {
+          let target = "other";
+          if (key === "text") {
+            if (textSeen) {
+              target = "ignore";
+              conflict = true;
+            } else {
+              target = "text";
+              textSeen = true;
+            }
+          } else if (key === "type") {
+            target = "type";
+          }
+          stringTarget = target;
+          stringValue = "";
+          stringOpened = false;
+          stringEscape = false;
+          unicodeDigits = null;
+          state = "string";
+          continue;
+        }
+        if (char === "{" || char === "[") {
+          skipStack = [char];
+          skipString = false;
+          skipEscape = false;
+          pos += 1;
+          state = "skip";
+          continue;
+        }
+        state = "skipScalar";
+        continue;
+      }
+
+      if (state === "string") {
+        processString();
+        if (pos === before && !complete && !invalid) break;
+        continue;
+      }
+
+      if (state === "skip") {
+        processSkip();
+        if (pos === before && !complete && !invalid) break;
+        continue;
+      }
+
+      if (state === "skipScalar") {
+        const priorState = state;
+        processSkipScalar();
+        // A scalar that ended exactly at the previous chunk boundary changes
+        // the state without consuming this chunk's delimiter. That is progress,
+        // so let `expectCommaOrEnd` handle the delimiter.
+        if (state === priorState && pos === before && !complete && !invalid) break;
+        continue;
+      }
+
+      if (state === "expectCommaOrEnd") {
+        skipWhitespace();
+        if (pos >= buffer.length) break;
+        const char = buffer[pos];
+        if (char === ",") {
+          pos += 1;
+          state = "expectKeyOrEnd";
+          continue;
+        }
+        if (char === "}") {
+          pos += 1;
+          complete = true;
+          break;
+        }
+        invalid = true;
+        break;
+      }
+
+      invalid = true;
+      break;
+    }
+
+    if (pos > 0) {
+      buffer = buffer.slice(pos);
+      pos = 0;
+    }
+    flushDelivery();
+  };
+
+  return {
+    push(chunk) {
+      const text = String(chunk ?? "");
+      if (!text || complete || invalid) return;
+      buffer += text;
+      process();
+    },
+    finish() {
+      flushSurrogate();
+      flushPendingText();
+      flushDelivery();
+      return {
+        type,
+        text: type === "final" ? emittedText : "",
+        streamed,
+        complete,
+        conflict,
+        invalid,
+        pending: pendingText,
+      };
+    },
+    reset,
+    hasStreamed: () => streamed,
+    text: () => emittedText,
+  };
 }
 
 /** Format an OpenCode error payload for humans. */

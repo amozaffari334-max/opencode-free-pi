@@ -30,6 +30,8 @@ BIND="${OPENCODE_FREE_HOST:-127.0.0.1}"
 API_KEY_FILE="${OPENCODE_FREE_API_KEY_FILE:-$AGENT_DIR/opencode-free-api-key}"
 BRIDGE_LOG="${OPENCODE_FREE_LOG:-$AGENT_DIR/opencode-free-bridge.log}"
 BRIDGE_PID_FILE="$AGENT_DIR/opencode-free-bridge.pid"
+WATCHDOG_LOG="${OPENCODE_FREE_WATCHDOG_LOG:-$AGENT_DIR/opencode-free-watchdog.log}"
+WATCHDOG_PID_FILE="$AGENT_DIR/opencode-free-watchdog.pid"
 TUNNEL_LOG="$AGENT_DIR/srv.us-tunnel.log"
 TUNNEL_PID_FILE="$AGENT_DIR/srv.us-tunnel.pid"
 TUNNEL_URL_FILE="$AGENT_DIR/srv.us-url"
@@ -166,9 +168,10 @@ else
 fi
 
 # Keep the installed Pi extension in sync with this checkout. install.sh also
-# stops an old bridge, so it is only run when one of the files actually differs.
+# stops an old watchdog and bridge, so it is only run when one of the files
+# actually differs.
 NEED_INSTALL=0
-for file in bridge.mjs lib.mjs index.ts; do
+for file in bridge.mjs bridge-watchdog.sh lib.mjs index.ts; do
   if [ ! -f "$DEST/$file" ] || ! cmp -s "$SCRIPT_DIR/$file" "$DEST/$file"; then
     NEED_INSTALL=1
   fi
@@ -199,41 +202,109 @@ bridge_model_count() {
   printf '%s' "$body" | grep -o '"id":"' | wc -l | tr -d ' '
 }
 
-# A bridge can need a moment to start. If it is still unhealthy, restart it so
-# it picks up the current key and bind settings.
+watchdog_running() {
+  local pid
+  pid="$(cat "$WATCHDOG_PID_FILE" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null &&
+    ps -p "$pid" -o args= 2>/dev/null | grep -q 'bridge-watchdog[.]sh'
+}
+
+start_watchdog() {
+  if [ ! -f "$DEST/bridge.mjs" ]; then
+    log "error: bridge not installed at $DEST/bridge.mjs"
+    return 1
+  fi
+
+  local watchdog_script="$DEST/bridge-watchdog.sh"
+  if [ ! -f "$watchdog_script" ]; then
+    watchdog_script="$SCRIPT_DIR/bridge-watchdog.sh"
+  fi
+
+  rm -f "$WATCHDOG_PID_FILE"
+  log "Starting bridge watchdog for $BIND:$PORT"
+  OPENCODE_FREE_PORT="$PORT" \
+    OPENCODE_FREE_HOST="$BIND" \
+    OPENCODE_FREE_LOG="$BRIDGE_LOG" \
+    OPENCODE_FREE_API_KEY="$API_KEY" \
+    OPENCODE_FREE_BRIDGE_ENTRY="$DEST/bridge.mjs" \
+    OPENCODE_FREE_WATCHDOG_LOG="$WATCHDOG_LOG" \
+    OPENCODE_FREE_EGRESS_PROXY="${OPENCODE_FREE_EGRESS_PROXY:-}" \
+    OPENCODE_FREE_ROTATE_ON_429="${OPENCODE_FREE_ROTATE_ON_429:-1}" \
+    OPENCODE_FREE_OUC_BIN="${OPENCODE_FREE_OUC_BIN:-ouc}" \
+    nohup bash "$watchdog_script" >>"$WATCHDOG_LOG" 2>&1 </dev/null 9>&- &
+
+  for _ in $(seq 1 50); do
+    watchdog_running && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+stop_watchdog() {
+  local pid
+  pid="$(cat "$WATCHDOG_PID_FILE" 2>/dev/null || true)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null &&
+    ps -p "$pid" -o args= 2>/dev/null | grep -q 'bridge-watchdog[.]sh'; then
+    log "Stopping bridge watchdog process $pid"
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null &&
+      ps -p "$pid" -o args= 2>/dev/null | grep -q 'bridge-watchdog[.]sh'; then
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  fi
+  rm -f "$WATCHDOG_PID_FILE"
+}
+
+# The watchdog is the only process that starts the bridge. It adopts an
+# existing healthy bridge, so repeated lifecycle hooks do not cause a restart.
+if ! watchdog_running; then
+  if ! start_watchdog; then
+    log "error: bridge watchdog did not start"
+    exit 1
+  fi
+fi
+
+# A bridge can need a moment to start.
 if ! bridge_healthy; then
-  for _ in $(seq 1 10); do
+  for _ in $(seq 1 50); do
     bridge_healthy && break
-    sleep 0.5
+    sleep 0.2
   done
 fi
 
+# If it is still unhealthy, restart both the supervisor and the bridge so a
+# changed port, bind address, or API key takes effect. A supervisor that kept
+# its old environment would otherwise restart the bridge with stale settings.
 if ! bridge_healthy; then
+  stop_watchdog
+
   OLD_PID="$(cat "$BRIDGE_PID_FILE" 2>/dev/null || true)"
   if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-    if ps -p "$OLD_PID" -o args= 2>/dev/null | grep -q 'opencode-free.*bridge.mjs'; then
-      log "Restarting unhealthy bridge process $OLD_PID"
+    if ps -p "$OLD_PID" -o args= 2>/dev/null | grep -q 'bridge.mjs'; then
+      log "Stopping unhealthy bridge process $OLD_PID"
       kill "$OLD_PID" 2>/dev/null || true
-      for _ in $(seq 1 20); do
+      for _ in $(seq 1 30); do
         kill -0 "$OLD_PID" 2>/dev/null || break
         sleep 0.1
       done
+      if kill -0 "$OLD_PID" 2>/dev/null &&
+        ps -p "$OLD_PID" -o args= 2>/dev/null | grep -q 'bridge.mjs'; then
+        kill -9 "$OLD_PID" 2>/dev/null || true
+      fi
     fi
   fi
   rm -f "$BRIDGE_PID_FILE"
 
-  if [ ! -f "$DEST/bridge.mjs" ]; then
-    log "error: bridge not installed at $DEST/bridge.mjs"
+  if ! start_watchdog; then
+    log "error: bridge watchdog did not restart"
     exit 1
   fi
 
-  log "Starting bridge on $BIND:$PORT"
-  OPENCODE_FREE_PORT="$PORT" OPENCODE_FREE_HOST="$BIND" \
-    OPENCODE_FREE_EGRESS_PROXY="${OPENCODE_FREE_EGRESS_PROXY:-}" \
-    OPENCODE_FREE_ROTATE_ON_429="${OPENCODE_FREE_ROTATE_ON_429:-1}" \
-    OPENCODE_FREE_OUC_BIN="${OPENCODE_FREE_OUC_BIN:-ouc}" \
-    nohup node "$DEST/bridge.mjs" >>"$BRIDGE_LOG" 2>&1 </dev/null 9>&- &
-  for _ in $(seq 1 50); do
+  for _ in $(seq 1 150); do
     bridge_healthy && break
     sleep 0.2
   done

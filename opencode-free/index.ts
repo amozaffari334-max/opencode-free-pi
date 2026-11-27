@@ -34,7 +34,11 @@ const AGENT_DIR =
 const LOG_FILE =
   process.env.OPENCODE_FREE_LOG ||
   path.join(AGENT_DIR, "opencode-free-bridge.log");
+const WATCHDOG_LOG =
+  process.env.OPENCODE_FREE_WATCHDOG_LOG ||
+  path.join(AGENT_DIR, "opencode-free-watchdog.log");
 const PID_FILE = path.join(AGENT_DIR, "opencode-free-bridge.pid");
+const WATCHDOG_PID_FILE = path.join(AGENT_DIR, "opencode-free-watchdog.pid");
 
 let extensionDir = path.join(AGENT_DIR, "extensions", "opencode-free");
 try {
@@ -42,6 +46,7 @@ try {
 } catch {
   // Fall back to the standard global extension location.
 }
+const WATCHDOG_SCRIPT = path.join(extensionDir, "bridge-watchdog.sh");
 
 let discoveryNote = "";
 let discoveryError = "";
@@ -198,12 +203,103 @@ async function bridgeHealth() {
   }
 }
 
-function bridgeLogTail(lines = 12) {
+function logTail(file, lines = 12) {
   try {
-    const content = fs.readFileSync(LOG_FILE, "utf8").trimEnd().split("\n");
+    const content = fs.readFileSync(file, "utf8").trimEnd().split("\n");
     return content.slice(-lines).join("\n");
   } catch {
     return "";
+  }
+}
+
+function bridgeLogTail(lines = 12) {
+  return logTail(LOG_FILE, lines);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function readPid(file) {
+  try {
+    const pid = Number(fs.readFileSync(file, "utf8").trim());
+    return Number.isFinite(pid) && pid > 1 ? pid : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function processCommand(pid) {
+  try {
+    return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+  } catch {
+    // /proc is Linux-only.
+    return null;
+  }
+}
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isBridgePid(pid) {
+  const cmdline = processCommand(pid);
+  if (cmdline === null) return processAlive(pid);
+  return cmdline.includes("bridge.mjs") && cmdline.includes("opencode-free");
+}
+
+function isWatchdogPid(pid) {
+  const cmdline = processCommand(pid);
+  if (cmdline === null) return processAlive(pid);
+  return cmdline.includes("bridge-watchdog.sh");
+}
+
+function runningPid(file, predicate) {
+  const pid = readPid(file);
+  return pid && predicate(pid) ? pid : 0;
+}
+
+function signalPid(pid, signal) {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForExit(pid, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!processAlive(pid)) return true;
+    await sleep(100);
+  }
+  return !processAlive(pid);
+}
+
+async function stopSupervisor() {
+  const watchdog = runningPid(WATCHDOG_PID_FILE, isWatchdogPid);
+  const bridge = runningPid(PID_FILE, isBridgePid);
+  if (watchdog) signalPid(watchdog, "SIGTERM");
+  if (bridge) signalPid(bridge, "SIGTERM");
+  if (watchdog && !(await waitForExit(watchdog, 3500))) {
+    signalPid(watchdog, "SIGKILL");
+    await waitForExit(watchdog, 500);
+  }
+  if (bridge && !(await waitForExit(bridge, 1000))) {
+    signalPid(bridge, "SIGKILL");
+    await waitForExit(bridge, 500);
+  }
+  if (!runningPid(WATCHDOG_PID_FILE, isWatchdogPid)) {
+    fs.rmSync(WATCHDOG_PID_FILE, { force: true });
+  }
+  if (!runningPid(PID_FILE, isBridgePid)) {
+    fs.rmSync(PID_FILE, { force: true });
   }
 }
 
@@ -235,19 +331,52 @@ async function ensureBridge(ctx) {
     ctx.ui.notify(`OpenCode Free bridge not found at ${bridgePath}`, "error");
     return;
   }
+  const useWatchdog = fs.existsSync(WATCHDOG_SCRIPT);
 
+  // Never race the supervisor while it restarts a crashed bridge. Starting a
+  // second bridge directly would create an unsupervised process that outlives
+  // the watchdog's own child.
+  if (useWatchdog && runningPid(WATCHDOG_PID_FILE, isWatchdogPid)) {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      await sleep(200);
+      health = await bridgeHealth();
+      if (health) {
+        if (!health.opencode) {
+          ctx.ui.notify(
+            "OpenCode Free bridge started, but the OpenCode server is not reachable. Run: opencode service start",
+            "warning",
+          );
+        }
+        return;
+      }
+    }
+    await stopSupervisor();
+  }
+
+  const spawnLog = useWatchdog ? WATCHDOG_LOG : LOG_FILE;
   let output: number | undefined;
   try {
-    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
-    output = fs.openSync(LOG_FILE, "a");
-    const child = spawn(process.execPath, [bridgePath], {
-      detached: true,
-      stdio: ["ignore", output, output],
-      env: {
-        ...process.env,
-        OPENCODE_FREE_PORT: String(BRIDGE_PORT),
-      },
-    });
+    fs.mkdirSync(path.dirname(spawnLog), { recursive: true });
+    output = fs.openSync(spawnLog, "a");
+    const child = useWatchdog
+      ? spawn("bash", [WATCHDOG_SCRIPT], {
+          detached: true,
+          stdio: ["ignore", output, output],
+          env: {
+            ...process.env,
+            OPENCODE_FREE_PORT: String(BRIDGE_PORT),
+            OPENCODE_FREE_BRIDGE_ENTRY: bridgePath,
+            OPENCODE_FREE_WATCHDOG_LOG: WATCHDOG_LOG,
+          },
+        })
+      : spawn(process.execPath, [bridgePath], {
+          detached: true,
+          stdio: ["ignore", output, output],
+          env: {
+            ...process.env,
+            OPENCODE_FREE_PORT: String(BRIDGE_PORT),
+          },
+        });
     child.unref();
   } catch (error) {
     ctx.ui.notify(`Failed to start OpenCode Free bridge: ${error.message}`, "error");
@@ -263,7 +392,7 @@ async function ensureBridge(ctx) {
   }
 
   for (let attempt = 0; attempt < 50; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await sleep(200);
     health = await bridgeHealth();
     if (health) {
       if (!health.opencode) {
@@ -277,47 +406,27 @@ async function ensureBridge(ctx) {
   }
 
   const tail = bridgeLogTail();
+  const watchdogTail = useWatchdog ? logTail(WATCHDOG_LOG, 8) : "";
+  const logs = [
+    tail ? `Bridge log (${LOG_FILE}):\n${tail}` : "",
+    watchdogTail ? `Watchdog log (${WATCHDOG_LOG}):\n${watchdogTail}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   ctx.ui.notify(
-    `OpenCode Free bridge did not become healthy. See ${LOG_FILE}${tail ? `\n\n${tail}` : ""}`,
+    `OpenCode Free bridge did not become healthy. See ${LOG_FILE}${logs ? `\n\n${logs}` : ""}`,
     "error",
   );
-}
-
-function isBridgePid(pid: number) {
-  try {
-    const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
-    return cmdline.includes("bridge.mjs") && cmdline.includes("opencode-free");
-  } catch {
-    // /proc is Linux-only. Fall back to a liveness check elsewhere.
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
-
-function stopBridge() {
-  try {
-    const pid = Number(fs.readFileSync(PID_FILE, "utf8").trim());
-    if (!Number.isFinite(pid) || pid <= 1) return;
-    if (!isBridgePid(pid)) {
-      fs.rmSync(PID_FILE, { force: true });
-      return;
-    }
-    process.kill(pid, "SIGTERM");
-  } catch {
-    // Not running or no PID file.
-  }
 }
 
 async function statusText() {
   const health = await bridgeHealth();
   const keyInfo = resolveApiKey(AGENT_DIR);
   const lines = [];
+  const watchdog = runningPid(WATCHDOG_PID_FILE, isWatchdogPid);
   lines.push(`Provider: ${PROVIDER_ID}`);
   lines.push(`Bridge: ${bridgeUrl()} ${health ? "UP" : "DOWN"}`);
+  lines.push(`Watchdog: ${watchdog ? `UP (pid ${watchdog})` : "DOWN"}`);
   if (health) {
     lines.push(`Bridge version: ${health.version}`);
     lines.push(`Bind: ${health.bind || "unknown"}`);
@@ -389,8 +498,8 @@ export default async function (pi: ExtensionAPI) {
       }
       if (action === "restart") {
         ctx.ui.notify("Restarting OpenCode Free bridge...", "info");
-        stopBridge();
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await stopSupervisor();
+        await sleep(600);
         await ensureBridge(ctx);
         const refreshed = await loadLiveModels();
         if (refreshed) {
@@ -401,8 +510,8 @@ export default async function (pi: ExtensionAPI) {
         return;
       }
       if (action === "stop") {
-        stopBridge();
-        ctx.ui.notify("OpenCode Free bridge stopped.", "info");
+        await stopSupervisor();
+        ctx.ui.notify("OpenCode Free bridge and watchdog stopped.", "info");
         return;
       }
       ctx.ui.notify(await statusText(), "info");
