@@ -32,6 +32,9 @@ All notable changes to this project are documented here. The format follows
 - Startup cleanup no longer selects sessions by the title
   `Pi bridge inference`. A real user session cannot be deleted even if its title,
   directory, or project happens to match an inference session.
+- A failed generation after a 429 egress rotation now deletes the replacement
+  session. Previously the outer cleanup still targeted the pre-rotation ID, so
+  the replacement stayed in the ledger until the next bridge restart.
 
 ### Changed
 

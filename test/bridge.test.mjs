@@ -310,6 +310,144 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
   }
 });
 
+test("a failed rotation retry deletes the replacement session", { timeout: 30_000 }, async () => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-retry-fail-test-"));
+  const agentDir = path.join(temporary, "agent");
+  const projectDir = path.join(temporary, "project");
+  const logFile = path.join(temporary, "bridge.log");
+  const rotationLog = path.join(temporary, "rotation.log");
+  const fakeOuc = path.join(temporary, "ouc");
+  const serviceFile = path.join(temporary, "service.json");
+  const key = "test-key";
+
+  fs.mkdirSync(agentDir, { recursive: true });
+  fs.writeFileSync(
+    fakeOuc,
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(rotationLog)}\nexit 0\n`,
+    { mode: 0o755 },
+  );
+
+  const created = [];
+  const deleted = [];
+  const mock = http.createServer((request, response) => {
+    request.resume();
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname === "/api/info") {
+      return json(response, 200, { data: { ok: true } });
+    }
+    if (url.pathname === "/api/model") {
+      return json(response, 200, {
+        data: [
+          {
+            providerID: "opencode",
+            modelID: "mock-free",
+            name: "Mock Free",
+            cost: [],
+            limit: { context: 4096, output: 1024 },
+            variants: [],
+          },
+        ],
+      });
+    }
+    if (url.pathname === "/api/session" && request.method === "POST") {
+      const id = `ses_retry-${created.length + 1}`;
+      created.push(id);
+      return json(response, 200, { data: { id } });
+    }
+    const sessionMatch = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+    if (sessionMatch && request.method === "DELETE") {
+      deleted.push(sessionMatch[1]);
+      return json(response, 200, { data: {} });
+    }
+    const generateMatch = /^\/api\/session\/([^/]+)\/generate$/.exec(url.pathname);
+    if (generateMatch && request.method === "POST") {
+      if (generateMatch[1] === "ses_retry-1") {
+        return json(response, 429, { message: "Free usage limit reached" });
+      }
+      return json(response, 500, { message: "provider exploded" });
+    }
+    json(response, 404, { message: `no route ${request.method} ${url.pathname}` });
+  });
+
+  const mockPort = await listen(mock);
+  fs.writeFileSync(
+    serviceFile,
+    JSON.stringify({
+      id: "mock-service",
+      version: "test",
+      url: `http://127.0.0.1:${mockPort}`,
+      password: "test-password",
+    }),
+  );
+
+  const bridgePort = await freePort();
+  const child = spawn(process.execPath, [bridgeFile], {
+    cwd: repoDir,
+    env: {
+      ...process.env,
+      HOME: temporary,
+      PI_CODING_AGENT_DIR: agentDir,
+      OPENCODE_FREE_API_KEY: key,
+      OPENCODE_FREE_PORT: String(bridgePort),
+      OPENCODE_FREE_HOST: "127.0.0.1",
+      OPENCODE_FREE_LOG: logFile,
+      OPENCODE_FREE_PROJECT_DIR: projectDir,
+      OPENCODE_FREE_OUC_BIN: fakeOuc,
+      OPENCODE_FREE_ROTATE_ON_429: "1",
+      OPENCODE_FREE_TIMEOUT_MS: "15000",
+      OPENCODE_SERVICE_FILE: serviceFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await waitForBridge(bridgePort, key);
+    const response = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "mock-free",
+        messages: [{ role: "user", content: "Say RETRY_FAIL_OK" }],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await response.json();
+    assert.equal(response.status, 502, JSON.stringify(body));
+    assert.equal(body.error.code, "opencode_error");
+    assert.deepEqual(created, ["ses_retry-1", "ses_retry-2"]);
+    assert.ok(deleted.includes("ses_retry-1"), "the 429 session is deleted before retry");
+    assert.ok(deleted.includes("ses_retry-2"), "the failed retry session is deleted");
+    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
+    const ledger = JSON.parse(
+      fs.readFileSync(path.join(agentDir, "opencode-free-sessions.json"), "utf8"),
+    );
+    assert.deepEqual(ledger.sessions, [], "no failed session remains in the ledger");
+  } catch (error) {
+    if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
+    try {
+      error.message += `\nbridge log:\n${fs.readFileSync(logFile, "utf8")}`;
+    } catch {
+      // No log file.
+    }
+    throw error;
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      setTimeout(resolve, 3000).unref();
+    });
+    await new Promise((resolve) => mock.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
 test("a standard reasoning_effort clamps to the nearest live variant", { timeout: 30_000 }, async () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-free-clamp-test-"));
   const agentDir = path.join(temporary, "agent");

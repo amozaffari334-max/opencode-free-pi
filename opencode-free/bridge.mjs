@@ -742,10 +742,17 @@ async function generateWithRotation(
     await deleteSession(service, sessionId);
     const nextSessionId = await createSession(service, model, variant, projectDirectory);
     log("INFO", `rate limit retry on fresh egress; opencodeSession=${nextSessionId}`);
-    return {
-      result: await generate(service, nextSessionId, prompt, signal, reasoningEffort),
-      sessionId: nextSessionId,
-    };
+    try {
+      return {
+        result: await generate(service, nextSessionId, prompt, signal, reasoningEffort),
+        sessionId: nextSessionId,
+      };
+    } catch (error) {
+      // The outer handler still holds the old session ID. If the retry fails,
+      // delete the replacement here or it remains in the ledger until restart.
+      await deleteSession(service, nextSessionId);
+      throw error;
+    }
   }
 }
 
