@@ -149,6 +149,8 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
   assert.match(serverListPatch, /server_entries\.txt/);
   assert.match(startupLib, /ouc-user\/setup-ouc-user\.sh/);
   assert.match(startupLib, /ouc_http_port/);
+  assert.match(startupLib, /refresh_ouc_user_stack/);
+  assert.match(startupLib, /-serverList/);
   assert.match(startupLib, /proxy_listening "\$\(ouc_http_port\)"/);
   assert.match(startupLib, /unset OUC_SOURCE/);
   assert.match(bootstrap, /\$SCRIPT_DIR\/ouc-user\/setup-ouc-user\.sh/);

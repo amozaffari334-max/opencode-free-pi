@@ -39,7 +39,9 @@ The installer:
 
 Use `--install-only` to stop before starting the stack. This is what
 `opencode-free/bootstrap.sh` and `opencode-free/start-remote.sh` call when
-passwordless sudo is unavailable.
+passwordless sudo is unavailable. They also re-run it on startup when an
+existing unprivileged install predates the current patches, then restart the
+supervisor so the new controller is loaded.
 
 ## Wire it into the bridge
 

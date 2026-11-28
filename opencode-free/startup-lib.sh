@@ -172,6 +172,36 @@ ouc_http_port() {
   printf '%s\n' "${OUC_PROXY_HTTP_PORT:-8080}"
 }
 
+# Upgrade an existing unprivileged OUC install in place when it predates the
+# current patches or launcher. The installer is idempotent, but the running
+# supervisor has already imported the old code, so stop the watchdog and
+# supervisor first; ensure_ouc_stack starts them again below.
+refresh_ouc_user_stack() {
+  local setup="$1" log="$2" install state watchdog supervisor
+  install="${OUC_INSTALL_DIR:-$HOME/.local/share/opencode-unlimited}"
+  state="${OUC_STATE_DIR:-$HOME/.local/state/opencode-unlimited}"
+  [ -x "$HOME/.local/bin/ouc" ] || return 0
+  [ "$(command -v ouc 2>/dev/null)" = "$HOME/.local/bin/ouc" ] || return 0
+  [ -f "$install/ouc.py" ] || return 0
+  if grep -q -- '-serverList' "$install/ouc.py" 2>/dev/null &&
+    grep -q 'OUC_INSTALL_DIR:-${OUC_SOURCE' "$HOME/.local/bin/ouc" 2>/dev/null; then
+    return 0
+  fi
+  printf '%s [ouc] upgrading the unprivileged install\n' \
+    "$(date -Is)" >>"$log"
+  watchdog="$(cat "$state/user-watchdog.pid" 2>/dev/null || true)"
+  [ -n "$watchdog" ] && kill "$watchdog" 2>/dev/null || true
+  supervisor="$(cat "$state/supervisor.pid" 2>/dev/null || true)"
+  [ -n "$supervisor" ] && kill "$supervisor" 2>/dev/null || true
+  if [ -n "$supervisor" ]; then
+    for _ in $(seq 1 20); do
+      kill -0 "$supervisor" 2>/dev/null || break
+      sleep 0.25
+    done
+  fi
+  "$setup" --install-only >>"$log" 2>&1 || true
+}
+
 proxy_listening() {
   local port="${1:-$(ouc_http_port)}"
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
@@ -208,14 +238,18 @@ ensure_ouc_stack() {
     *) export PATH="$HOME/.local/bin:$PATH" ;;
   esac
 
-  if ! command -v ouc >/dev/null 2>&1; then
-    setup="${OPENCODE_FREE_OUC_SETUP:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ouc-user/setup-ouc-user.sh}"
-    if [ "${OPENCODE_FREE_OUC_USER:-1}" != "0" ] && [ -x "$setup" ]; then
+  setup="${OPENCODE_FREE_OUC_SETUP:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ouc-user/setup-ouc-user.sh}"
+  log="${STARTUP_LOG:-$HOME/.opencode-unlimited-start.log}"
+  if [ "${OPENCODE_FREE_OUC_USER:-1}" != "0" ] && [ -x "$setup" ]; then
+    if ! command -v ouc >/dev/null 2>&1; then
       # No root and no controller: install the unprivileged Psiphon proxy. The
       # installer is idempotent and leaves the stack stopped; this function
       # starts it below.
-      log="${STARTUP_LOG:-$HOME/.opencode-unlimited-start.log}"
       "$setup" --install-only >>"$log" 2>&1 || true
+      hash -r
+    else
+      # An existing unprivileged install may predate the current patches.
+      refresh_ouc_user_stack "$setup" "$log"
       hash -r
     fi
   fi

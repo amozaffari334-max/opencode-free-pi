@@ -45,6 +45,8 @@ All notable changes to this project are documented here. The format follows
 - The unprivileged supervisor pins a fresh state file to Psiphon before its
   first tick, so it does not spend startup repairing an unavailable WARP
   tunnel.
+- Existing unprivileged installs are refreshed in place on the next startup
+  when their controller or launcher predates the current patches.
 
 ### Tests
 
