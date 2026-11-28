@@ -20,6 +20,13 @@ All notable changes to this project are documented here. The format follows
   installs, and the Codespace packager/persistence layer now carries the helper
   source and any prebuilt pair.
 
+### Verified
+
+- A fresh disposable Codespace passed the 90-test Node suite and the 9 bridge
+  tests, then ran `setup-ouc-user.sh` as uid 1000. It built the Riseup helper,
+  started Psiphon proxy mode, and completed an `ouc hop --backend riseup` to a
+  Riseup exit with no root and no TUN.
+
 ## [2.11.4] - 2026-11-28
 
 ### Fixed
