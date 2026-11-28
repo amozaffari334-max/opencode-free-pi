@@ -29,7 +29,9 @@ The installer:
 
 1. finds an OUC checkout (`OUC_SOURCE`), or clones one
 2. copies `ouc.py` to `~/.local/share/opencode-unlimited`
-3. applies `ouc-psiphon.patch`
+3. applies the Psiphon patches: the combined 2.6.x rotation patch when the
+   checkout still needs it, the Psiphon-pinned fallback patch, and the
+   server-list patch
 4. installs `psiphon-tunnel-core` under `~/.local/bin` (or uses
    `OUC_PSIPHON_BIN_SRC`)
 5. installs `ouc`, the user supervisor, the watchdog, and the start helper
@@ -71,7 +73,7 @@ when OpenCode returns 429.
 
 ## What the patches change
 
-`ouc-psiphon.patch` is a small patch against OUC 2.6.5:
+`ouc-psiphon.patch` is the combined patch for OUC 2.6.x:
 
 * `Psiphon.start()` applies the caller's `wait` budget to Psiphon's own
   `EstablishTunnelTimeoutSeconds`. Before this, `ouc hop --wait 90` still let
@@ -80,6 +82,11 @@ when OpenCode returns 429.
 * A failed rotation in a Psiphon-pinned deployment stays on Psiphon instead of
   rewinding `state.json` to WARP. On a host with no WARP backend, the rewind
   pointed the bridge at a dead SOCKS port and the supervisor never repaired it.
+
+OUC 2.7.x already applies the wait budget, so the installer skips the combined
+patch there. `ouc-psiphon-pinned.patch` carries only the failed-fallback fix
+against the 2.7.x restore path, where a Psiphon-pinned rotation would otherwise
+still fall back to a WARP route that does not exist.
 
 `ouc-server-list.patch` makes the pre-seeded list effective. Current Psiphon
 cores ignore the legacy `RemoteServerListDownloadFilename`; the list is

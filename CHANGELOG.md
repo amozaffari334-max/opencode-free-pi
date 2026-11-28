@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.4] - 2026-11-28
+
+### Fixed
+
+- The unprivileged OUC installer now applies its Psiphon patches to OUC
+  2.7.x. OUC 2.7 already carries the caller's `wait` budget in
+  `write_config()`, so the combined 2.6.x rotation patch is skipped there. A
+  separate `ouc-psiphon-pinned.patch` fixes the 2.7.x failed-fallback restore,
+  which still rewound a Psiphon-pinned deployment to a WARP route that does
+  not exist. The server-list patch now inserts after `argv`, so it applies to
+  both the 2.6.x and 2.7.x `Psiphon.start()` layouts.
+- Verified by installing OUC 2.7.1 from source with
+  `setup-ouc-user.sh --install-only` and by running the 9/9 bridge tests plus
+  the full 90-test Node suite.
+
 ## [2.11.3] - 2026-11-28
 
 ### Added

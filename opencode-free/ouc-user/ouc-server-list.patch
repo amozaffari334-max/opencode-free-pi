@@ -1,9 +1,8 @@
 --- a/ouc.py
 +++ b/ouc.py
-@@ -2707,6 +2707,13 @@
-         env = dict(os.environ)
-         env.pop("ALL_PROXY", None)
-         env.pop("all_proxy", None)
+@@ -2707,5 +2707,12 @@
+         argv = [self.cfg.psiphon_bin, "-config", self.cfg.psiphon_config,
+                 "-formatNotices"]
 +        # A pre-seeded embedded server list removes the cold-start dependency
 +        # on Psiphon's remote-list fetch. Current tunnel cores ignore the
 +        # legacy RemoteServerListDownloadFilename, so pass the extracted list
@@ -11,6 +10,6 @@
 +        server_list = os.path.join(self.cfg.psiphon_dir, "server_entries.txt")
 +        if os.path.isfile(server_list) and os.path.getsize(server_list) > 0:
 +            argv += ["-serverList", server_list]
-         try:
-             mkdirp(os.path.dirname(self.cfg.psiphon_log), 0o755)
-             try:
+         self._connected.clear()
+         self._lines = []
+         env = _scrub_proxy_env(dict(os.environ))

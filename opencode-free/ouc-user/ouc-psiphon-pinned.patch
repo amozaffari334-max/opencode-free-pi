@@ -1,0 +1,18 @@
+--- a/ouc.py
++++ b/ouc.py
+@@ -4435,7 +4435,14 @@
+                 previous = (backend_before
+                             or st.get("backend_before_fallback")
+                             or BACKEND_WARP)
+-                if previous == BACKEND_PSIPHON:
++                if cfg.backend_mode == BACKEND_PSIPHON:
++                    # In a Psiphon-pinned deployment there is no WARP backend
++                    # to hand back to. Keep the state on Psiphon so the
++                    # supervisor's ensure_fallback() restarts the tunnel on
++                    # its next tick; rewinding to WARP points the bridge at a
++                    # route that does not exist.
++                    previous = BACKEND_PSIPHON
++                elif previous == BACKEND_PSIPHON:
+                     # We just stopped the Psiphon tunnel. Pointing state back at
+                     # its now-dead SOCKS port is not a restoration.
+                     previous = BACKEND_WARP

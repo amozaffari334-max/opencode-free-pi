@@ -113,15 +113,16 @@ fi
 chmod 0755 "$INSTALL_DIR/ouc.py"
 
 # ------------------------------------------------------------- OUC patches
-# Stock OUC ignores the caller's larger `wait` budget inside Psiphon's own
-# EstablishTunnelTimeoutSeconds, and rewinds a failed Psiphon-pinned rotation to
-# a WARP backend that does not exist on this host. Both make a 429 rotation
-# fail on a cold Psiphon bootstrap.
+# Older OUC ignored the caller's larger `wait` budget inside Psiphon's own
+# EstablishTunnelTimeoutSeconds and rewound a failed Psiphon-pinned rotation to
+# a WARP backend that does not exist on this host. OUC 2.7.x applies the wait
+# budget itself; the old combined patch is only needed for older checkouts.
+# The Psiphon-pinned failed-fallback fix is still required on 2.7.x.
 #
 # Current Psiphon tunnel cores also ignore the legacy
 # RemoteServerListDownloadFilename, so a pre-seeded list must be passed with
-# -serverList. The second patch does that; the installer extracts the entries
-# below.
+# -serverList. The server-list patch does that; the installer extracts the
+# entries below.
 apply_ouc_patch() {
   local file="$1" marker="$2" label="$3"
   if grep -q -- "$marker" "$INSTALL_DIR/ouc.py"; then
@@ -135,8 +136,14 @@ apply_ouc_patch() {
   ok "$label applied"
 }
 
-apply_ouc_patch ouc-psiphon.patch \
-  'EstablishTunnelTimeoutSeconds.*own deadline' 'Psiphon rotation patch'
+if grep -q 'def write_config(self, region: str, wait' "$INSTALL_DIR/ouc.py"; then
+  ok "Psiphon wait budget already applied by OUC"
+else
+  apply_ouc_patch ouc-psiphon.patch \
+    'EstablishTunnelTimeoutSeconds.*own deadline' 'Psiphon rotation patch'
+fi
+apply_ouc_patch ouc-psiphon-pinned.patch \
+  'ensure_fallback() restarts the tunnel' 'Psiphon-pinned fallback patch'
 apply_ouc_patch ouc-server-list.patch \
   '\-serverList' 'embedded server-list patch'
 "$PYTHON" -m py_compile "$INSTALL_DIR/ouc.py" ||

@@ -122,6 +122,7 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
   const watchdog = read("opencode-free/ouc-user/ouc-user-watchdog.sh");
   const start = read("opencode-free/ouc-user/start-opencode-unlimited.sh");
   const patch = read("opencode-free/ouc-user/ouc-psiphon.patch");
+  const pinnedPatch = read("opencode-free/ouc-user/ouc-psiphon-pinned.patch");
   const serverListPatch = read("opencode-free/ouc-user/ouc-server-list.patch");
   const startupLib = read("opencode-free/startup-lib.sh");
   const bootstrap = read("opencode-free/bootstrap.sh");
@@ -131,7 +132,11 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
   assert.match(setup, /OUC_PSIPHON_BIN_SRC/);
   assert.match(setup, /remote_server_list/);
   assert.match(setup, /ouc-psiphon\.patch/);
+  assert.match(setup, /ouc-psiphon-pinned\.patch/);
+  assert.match(setup, /write_config\(self, region: str, wait/);
   assert.match(setup, /ouc-server-list\.patch/);
+  assert.match(pinnedPatch, /cfg\.backend_mode == BACKEND_PSIPHON/);
+  assert.match(pinnedPatch, /ensure_fallback\(\) restarts the tunnel/);
   assert.match(setup, /server_entries\.txt/);
   assert.match(setup, /zlib\.decompress/);
   assert.match(launcher, /OUC_BACKEND_MODE:-psiphon/);
