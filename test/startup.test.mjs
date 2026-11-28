@@ -114,3 +114,43 @@ test("packaged zip excludes live secrets and includes the rotation assets", () =
   assert.doesNotMatch(packager, /cp[^\n]*secrets\//);
   assert.match(packager, /secrets and runtime configuration are intentionally not included/i);
 });
+
+test("unprivileged OUC setup works without root and keeps Psiphon pinned", () => {
+  const setup = read("opencode-free/ouc-user/setup-ouc-user.sh");
+  const launcher = read("opencode-free/ouc-user/ouc");
+  const supervisor = read("opencode-free/ouc-user/ouc-supervise-user.py");
+  const watchdog = read("opencode-free/ouc-user/ouc-user-watchdog.sh");
+  const start = read("opencode-free/ouc-user/start-opencode-unlimited.sh");
+  const patch = read("opencode-free/ouc-user/ouc-psiphon.patch");
+  const serverListPatch = read("opencode-free/ouc-user/ouc-server-list.patch");
+  const startupLib = read("opencode-free/startup-lib.sh");
+  const bootstrap = read("opencode-free/bootstrap.sh");
+
+  assert.doesNotMatch(setup, /^\s*sudo\b/m);
+  assert.match(setup, /--install-only/);
+  assert.match(setup, /OUC_PSIPHON_BIN_SRC/);
+  assert.match(setup, /remote_server_list/);
+  assert.match(setup, /ouc-psiphon\.patch/);
+  assert.match(setup, /ouc-server-list\.patch/);
+  assert.match(setup, /server_entries\.txt/);
+  assert.match(setup, /zlib\.decompress/);
+  assert.match(launcher, /OUC_BACKEND_MODE:-psiphon/);
+  assert.match(launcher, /unset HTTP_PROXY HTTPS_PROXY ALL_PROXY/);
+  assert.match(launcher, /SOURCE="\$\{OUC_INSTALL_DIR:-\$\{OUC_SOURCE/);
+  assert.match(setup, /export OUC_INSTALL_DIR="\$INSTALL_DIR"/);
+  assert.match(setup, /unset OUC_SOURCE/);
+  assert.match(supervisor, /BACKEND_PSIPHON/);
+  assert.match(supervisor, /active_socks_port=cfg\.psiphon_socks_port/);
+  assert.match(watchdog, /ouc-supervise-user\.py/);
+  assert.match(start, /OUC_PROXY_HTTP_PORT/);
+  assert.match(patch, /EstablishTunnelTimeoutSeconds/);
+  assert.match(patch, /BACKEND_PSIPHON if cfg\.backend_mode/);
+  assert.match(serverListPatch, /-serverList/);
+  assert.match(serverListPatch, /server_entries\.txt/);
+  assert.match(startupLib, /ouc-user\/setup-ouc-user\.sh/);
+  assert.match(startupLib, /ouc_http_port/);
+  assert.match(startupLib, /proxy_listening "\$\(ouc_http_port\)"/);
+  assert.match(startupLib, /unset OUC_SOURCE/);
+  assert.match(bootstrap, /\$SCRIPT_DIR\/ouc-user\/setup-ouc-user\.sh/);
+  assert.match(bootstrap, /OPENCODE_FREE_OUC_USER/);
+});

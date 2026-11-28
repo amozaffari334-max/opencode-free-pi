@@ -1,6 +1,6 @@
 {
   "name": "opencode-free-pi",
-  "version": "2.11.2",
+  "version": "2.11.3",
   "private": true,
   "description": "OpenCode Zen free models for Pi Coding Agent through a dependency-free local bridge",
   "type": "module",
@@ -17,7 +17,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "node --check opencode-free/lib.mjs && node --check opencode-free/bridge.mjs && bash -n start.sh && bash -n opencode-free/bootstrap.sh && bash -n opencode-free/startup-lib.sh && bash -n opencode-free/start-remote.sh && bash -n opencode-free/bridge-watchdog.sh && bash -n opencode-free/srvus-tunnel.sh && bash -n opencode-free/install.sh && bash -n opencode-free/package-codespace.sh && node -e \"for (const file of ['.devcontainer/devcontainer.json','.devcontainer/empty-test/devcontainer.json']) JSON.parse(require('node:fs').readFileSync(file,'utf8'))\"",
+    "check": "node --check opencode-free/lib.mjs && node --check opencode-free/bridge.mjs && bash -n start.sh && bash -n opencode-free/bootstrap.sh && bash -n opencode-free/startup-lib.sh && bash -n opencode-free/start-remote.sh && bash -n opencode-free/bridge-watchdog.sh && bash -n opencode-free/srvus-tunnel.sh && bash -n opencode-free/install.sh && bash -n opencode-free/package-codespace.sh && bash -n opencode-free/ouc-user/ouc && bash -n opencode-free/ouc-user/ouc-user-watchdog.sh && bash -n opencode-free/ouc-user/start-opencode-unlimited.sh && bash -n opencode-free/ouc-user/setup-ouc-user.sh && python3 -c \"compile(open('opencode-free/ouc-user/ouc-supervise-user.py').read(), 'opencode-free/ouc-user/ouc-supervise-user.py', 'exec')\" && node -e \"for (const file of ['.devcontainer/devcontainer.json','.devcontainer/empty-test/devcontainer.json']) JSON.parse(require('node:fs').readFileSync(file,'utf8'))\"",
     "test": "node --test test/*.test.mjs",
     "test:chaos": "node --test --test-concurrency=1 test/chaos/*.test.mjs",
     "test:all": "npm test && npm run test:chaos",

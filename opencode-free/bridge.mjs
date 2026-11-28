@@ -318,9 +318,12 @@ async function rotateEgress() {
 
   rotationPromise = (async () => {
     log("INFO", "free-tier wall detected; requesting a fresh egress address");
-    let result = await runCommand(OUC_BIN, ["hop", "--wait", "45"]);
+    // A multi-region Psiphon rotation can spend up to its per-region start
+    // budget on each candidate. 45s covered one slow region but not a failed
+    // one followed by a second; 90s lets the full bounded ladder finish.
+    let result = await runCommand(OUC_BIN, ["hop", "--wait", "90"], 120000);
     if (!result.ok && /permission|not permitted|access denied/i.test(result.output)) {
-      result = await runCommand("sudo", ["-n", OUC_BIN, "hop", "--wait", "45"]);
+      result = await runCommand("sudo", ["-n", OUC_BIN, "hop", "--wait", "90"], 120000);
     }
     lastRotationAt = Date.now();
     if (result.ok) {
@@ -2311,11 +2314,12 @@ async function handleChat(request, response, body) {
     // suppresses its reasoning to avoid replaying the first attempt's thinking.
     if (parsed.type === "empty" && RETRY_EMPTY && !streamWriter?.hasAnswerText()) {
       const firstReasoning = String(result.reasoning || "");
+      const droppingReasoning = Boolean(reasoningEffort || variant);
       log(
         "WARN",
-        `request ${requestId} empty upstream response (textChars=${text.length} reasoningChars=${firstReasoning.length} events=${summarizeEventCounts(result.events)} parser=${parserSnapshot(envelopeParser)} preview=${responsePreview(text)}); retrying once with a protocol reminder`,
+        `request ${requestId} empty upstream response (textChars=${text.length} reasoningChars=${firstReasoning.length} events=${summarizeEventCounts(result.events)} parser=${parserSnapshot(envelopeParser)} preview=${responsePreview(text)}); retrying once with a protocol reminder${droppingReasoning ? " and default reasoning" : ""}`,
       );
-      const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty. You must output exactly one JSON object now. Do not call native tools. Do not execute anything. Do not emit XML, DSML, <｜DSML｜ ...>, <tool_call>, or any other tool-call markup. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
+      const retryPrompt = `REMINDER: Native tools are disabled. Your previous response was empty or incomplete. Output no reasoning and no prose. Start your response with "{" and output exactly one complete JSON object now. Do not call native tools. Do not execute anything. Do not emit XML, DSML, <｜DSML｜ ...>, <tool_call>, or any other tool-call markup. Return either {"type":"final","text":"..."} or {"type":"tool_call","name":"...","arguments":{...}}.\n\n${prompt}`;
       // session.prompt records the first user message in history. Start the
       // retry in a fresh session so the model does not see the empty attempt.
       await deleteSession(service, sessionId);
@@ -2326,6 +2330,12 @@ async function handleChat(request, response, body) {
         // answer text remains unaffected.
         reasoningSuppressed = true;
       }
+      // A reasoning-only completion means the model spent the turn thinking and
+      // never emitted the envelope. Retrying the same high-effort variant tends
+      // to repeat that; the base model answers directly. Keep the selected
+      // model, drop only the reasoning controls for this fallback attempt.
+      reasoningEffort = null;
+      variant = undefined;
       const retryGenerationOptions = reasoningSuppressed
         ? { ...generationOptions, onReasoningDelta: undefined }
         : generationOptions;

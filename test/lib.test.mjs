@@ -976,6 +976,39 @@ test("parseModelOutput rejects truncated protocol envelopes without leaking nest
   );
 });
 
+test("parseModelOutput accepts a complete leading envelope followed by echoed text", () => {
+  const available = new Set(["bash"]);
+  const toolCalls =
+    '{"type":"tool_calls","calls":[{"name":"bash","arguments":{"command":"pwd"}}]}';
+  assert.deepEqual(
+    parseModelOutput(`${toolCalls}\n\n<pi_system_prompt>echoed prompt</pi_system_prompt>`, available),
+    { type: "tool_calls", calls: [{ name: "bash", arguments: { command: "pwd" } }] },
+  );
+  assert.deepEqual(
+    parseModelOutput('{"type":"final","text":"hello"}\n\nechoed prompt', available),
+    { type: "final", text: "hello" },
+  );
+  assert.deepEqual(
+    parseModelOutput('```json\n{"type":"final","text":"fenced"}\n```\ntrailing', available),
+    { type: "final", text: "fenced" },
+  );
+
+  // A truncated leading envelope must stay empty even when a later balanced
+  // object looks like a valid answer. Mining it would risk leaking arguments.
+  assert.deepEqual(
+    parseModelOutput('{"type":"final","text":"PARTIAL\n{"type":"final","text":"LEAK"}', available),
+    { type: "empty", text: "" },
+  );
+  // Only the leading envelope is authoritative; a trailing object is ignored.
+  assert.deepEqual(
+    parseModelOutput(
+      '{"type":"tool_call","name":"bash","arguments":{"nested":{"text":"SECRET"}}}\n{"type":"final","text":"LEAK"}',
+      available,
+    ),
+    { type: "tool_call", name: "bash", arguments: { nested: { text: "SECRET" } } },
+  );
+});
+
 test("parseModelOutput accepts single, multiple, and bare tool calls", () => {
   const available = new Set(["read", "bash", "ls", "find"]);
 

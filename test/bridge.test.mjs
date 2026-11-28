@@ -271,7 +271,7 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
     assert.ok(!deleted.includes("ses_user-session"), "startup cleanup leaves other sessions alone");
     assert.ok(deleted.includes("session-1"), "request cleanup deletes its session");
     assert.deepEqual(generated, ["session-1", "session-2"]);
-    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
+    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 90");
 
     // The cooldown prevents a second rotation for an immediate repeat 429.
     const limited = await fetch(`http://127.0.0.1:${bridgePort}/v1/chat/completions`, {
@@ -290,7 +290,7 @@ test("a free-tier 429 rotates egress and retries in a fresh session", { timeout:
     assert.equal(limited.headers.get("retry-after"), "15");
     const limitedBody = await limited.json();
     assert.equal(limitedBody.error.code, "rate_limit_exceeded");
-    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
+    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 90");
   } catch (error) {
     if (stderr) error.message += `\nbridge stderr:\n${stderr}`;
     try {
@@ -437,7 +437,7 @@ test("a failed rotation retry deletes the replacement session", { timeout: 30_00
     }
     assert.ok(deleted.includes("ses_retry-1"), "the 429 session is deleted before retry");
     assert.ok(deleted.includes("ses_retry-2"), "the failed retry session is deleted");
-    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 45");
+    assert.equal(fs.readFileSync(rotationLog, "utf8").trim(), "hop --wait 90");
     const ledger = JSON.parse(
       fs.readFileSync(path.join(agentDir, "opencode-free-sessions.json"), "utf8"),
     );
@@ -1762,7 +1762,7 @@ test("a free-tier failure delivered as a session event rotates and retries", { t
     assert.equal(created.length, 2);
     assert.equal(
       fs.readFileSync(rotationLog, "utf8").trim(),
-      "hop --wait 45",
+      "hop --wait 90",
     );
 
     for (let attempt = 0; attempt < 50 && deleted.length < 2; attempt += 1) {

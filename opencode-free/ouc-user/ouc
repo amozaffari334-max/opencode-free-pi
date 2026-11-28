@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Unprivileged OpenCode Unlimited launcher for the Psiphon-only proxy mode.
+#
+# The bridge calls `ouc hop` when OpenCode hits a 429. Keep every invocation on
+# the same state directory, ports, and Psiphon binary, and never let the
+# controller or Psiphon inherit the HTTP proxy that points back at the OUC
+# bridge: Psiphon's own bootstrap must use the host's direct route.
+set -euo pipefail
+
+unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+
+export OUC_STATE_DIR="${OUC_STATE_DIR:-$HOME/.local/state/opencode-unlimited}"
+export OUC_FORCE_MODE="${OUC_FORCE_MODE:-portable}"
+export OUC_TARGET_HOME="${OUC_TARGET_HOME:-$HOME}"
+export OUC_WARP_MODE="${OUC_WARP_MODE:-proxy}"
+export OUC_BACKEND_MODE="${OUC_BACKEND_MODE:-psiphon}"
+export OUC_VERIFY="${OUC_VERIFY:-0}"
+export OUC_DISABLE_KILL_SWITCH="${OUC_DISABLE_KILL_SWITCH:-1}"
+export OUC_PIN="${OUC_PIN:-0}"
+OUC_BIN_DIR="${OUC_BIN_DIR:-$HOME/.local/bin}"
+export OUC_PSIPHON_BIN="${OUC_PSIPHON_BIN:-$OUC_BIN_DIR/psiphon-tunnel-core}"
+export OUC_PSIPHON_REGIONS="${OUC_PSIPHON_REGIONS:-US,CA}"
+export OUC_PSIPHON_START_WAIT="${OUC_PSIPHON_START_WAIT:-45}"
+export OUC_ROTATION_TIMEOUT="${OUC_ROTATION_TIMEOUT:-45}"
+export OUC_PROXY_HTTP_PORT="${OUC_PROXY_HTTP_PORT:-8080}"
+export OUC_PROXY_SOCKS_PORT="${OUC_PROXY_SOCKS_PORT:-40000}"
+export OUC_PSIPHON_SOCKS_PORT="${OUC_PSIPHON_SOCKS_PORT:-9060}"
+export OUC_PSIPHON_HTTP_PORT="${OUC_PSIPHON_HTTP_PORT:-9061}"
+export OUC_OC_BIN="${OUC_OC_BIN:-$HOME/.opencode/bin/opencode}"
+export OUC_TICK_SECONDS="${OUC_TICK_SECONDS:-2}"
+
+PYTHON="${OUC_PYTHON:-$(command -v python3 || true)}"
+if [ -z "$PYTHON" ]; then
+  echo "ouc: python3 is required" >&2
+  exit 127
+fi
+
+SOURCE="${OUC_INSTALL_DIR:-${OUC_SOURCE:-$HOME/.local/share/opencode-unlimited}}"
+if [ ! -f "$SOURCE/ouc.py" ]; then
+  echo "ouc: OUC source not found at $SOURCE/ouc.py" >&2
+  echo "ouc: run setup-ouc-user.sh or set OUC_SOURCE" >&2
+  exit 1
+fi
+
+exec "$PYTHON" "$SOURCE/ouc.py" "$@"

@@ -4,6 +4,57 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.3] - 2026-11-28
+
+### Added
+
+- An unprivileged OUC deployment path for hosts without passwordless sudo,
+  `/dev/net/tun`, global IPv6, or a systemd user session. It installs OUC in
+  portable proxy mode with Psiphon pinned, applies the Psiphon rotation and
+  server-list patches, seeds the signed server list and extracts its embedded
+  entries, and verifies that proxy egress differs from direct egress.
+- `bootstrap.sh` and `start-remote.sh` now use that path automatically when
+  passwordless sudo is unavailable, so a fresh non-root host gets rate-limit
+  rotation without a manual root install.
+- `OUC_PROXY_HTTP_PORT` is honored consistently by the bridge, the readiness
+  probe, and the exported proxy environment.
+
+### Fixed
+
+- A complete leading protocol envelope is now accepted even when the model
+  appends echoed prompt text after it. Previously the parser treated the whole
+  response as a malformed envelope and retried a valid tool call, adding
+  minutes of latency and sometimes ending in an empty-response error when the
+  retry also failed.
+- The one bounded empty-response retry now drops the requested high-effort
+  reasoning variant and asks for a direct JSON answer. Reasoning-only
+  completions were the dominant failure with `thinking=max`; retrying the same
+  high-effort variant often produced another reasoning-only turn.
+- The 429 rotation now allows OUC's bounded multi-region Psiphon ladder up to
+  90 seconds instead of 45, so a slow first region followed by a second
+  candidate can finish before the bridge gives up.
+- OUC's Psiphon start now applies the caller's `wait` budget to the tunnel
+  core's own `EstablishTunnelTimeoutSeconds`, and a failed rotation in a
+  Psiphon-pinned deployment stays on Psiphon instead of rewinding to a WARP
+  backend that does not exist on the host.
+- The unprivileged installer now extracts the signed server list's embedded
+  entries and OUC passes them to Psiphon with `-serverList`. Current tunnel
+  cores ignore the legacy `RemoteServerListDownloadFilename`, so the previous
+  pre-seeded file was never imported and a cold start still depended on
+  Psiphon's own download.
+- The unprivileged supervisor pins a fresh state file to Psiphon before its
+  first tick, so it does not spend startup repairing an unavailable WARP
+  tunnel.
+
+### Tests
+
+- Added parser coverage for a complete leading envelope followed by trailing
+  text, including a truncated-envelope guard and a trailing-object guard.
+- Added a mock-backed chaos test proving the retry session is created without
+  the high-effort variant and that the bridge logs the reasoning fallback.
+- Added shell/Python syntax checks for the unprivileged OUC installer,
+  launcher, supervisor, watchdog, and start helper.
+
 ## [2.11.2] - 2026-11-27
 
 ### Fixed

@@ -25,6 +25,7 @@ persist_init() {
     "$root/config/pi" \
     "$root/config/opencode" \
     "$root/ouc-src" \
+    "$root/ouc-user" \
     "$root/ouc-bin" \
     "$root/logs"
   chmod 700 "$root" "$root/secrets" 2>/dev/null || true
@@ -70,8 +71,12 @@ restore_persisted_state() {
   copy_if_missing "$root/secrets/srv.us-url" "$AGENT_DIR/srv.us-url" 644
   copy_if_missing "$root/start-opencode-unlimited.sh" \
     "$HOME/start-opencode-unlimited.sh" 755
-
   local file
+  for file in ouc ouc-supervise-user.py ouc-user-watchdog.sh \
+    start-opencode-unlimited.sh; do
+    copy_if_missing "$root/ouc-user/$file" "$HOME/.local/bin/$file" 755
+  done
+
   for file in auth.json settings.json models-store.json; do
     copy_if_missing "$root/config/pi/$file" "$AGENT_DIR/$file" 600
   done
@@ -115,34 +120,67 @@ persist_ouc_assets() {
   root="$(persist_root)"
   persist_init
 
-  local source_dir="${OUC_SOURCE_DIR:-$HOME/opencode-unlimited}"
-  local file
-  for file in install.sh uninstall.sh ouc.py opencode-warp; do
-    if [ -f "$source_dir/$file" ]; then
-      backup_file "$source_dir/$file" "$root/ouc-src/$file" 755
-    elif [ -f "/usr/local/lib/opencode-unlimited/$file" ]; then
-      backup_file "/usr/local/lib/opencode-unlimited/$file" \
-        "$root/ouc-src/$file" 755
-    fi
+  # The unprivileged install keeps the patched ouc.py; prefer it over a stock
+  # source checkout so a rebuild restores the rotation fixes too.
+  local source_dir file
+  if [ -f "$HOME/.local/share/opencode-unlimited/ouc.py" ]; then
+    backup_file "$HOME/.local/share/opencode-unlimited/ouc.py" \
+      "$root/ouc-src/ouc.py" 755
+  fi
+  for file in install.sh uninstall.sh opencode-warp; do
+    for source_dir in \
+      "${OUC_SOURCE_DIR:-$HOME/opencode-unlimited}" \
+      "$HOME/app/opencode-unlimited" \
+      "/usr/local/lib/opencode-unlimited"; do
+      if [ -f "$source_dir/$file" ]; then
+        backup_file "$source_dir/$file" "$root/ouc-src/$file" 755
+        break
+      fi
+    done
   done
+  if [ ! -f "$root/ouc-src/ouc.py" ]; then
+    for source_dir in \
+      "${OUC_SOURCE_DIR:-$HOME/opencode-unlimited}" \
+      "$HOME/app/opencode-unlimited" \
+      "/usr/local/lib/opencode-unlimited"; do
+      if [ -f "$source_dir/ouc.py" ]; then
+        backup_file "$source_dir/ouc.py" "$root/ouc-src/ouc.py" 755
+        break
+      fi
+    done
+  fi
+
   backup_file "$HOME/start-opencode-unlimited.sh" \
     "$root/start-opencode-unlimited.sh" 755
+  for file in ouc ouc-supervise-user.py ouc-user-watchdog.sh \
+    start-opencode-unlimited.sh; do
+    backup_file "$HOME/.local/bin/$file" "$root/ouc-user/$file" 755
+  done
 
-  if [ -x /usr/local/bin/psiphon-tunnel-core ]; then
+  if [ -x "$HOME/.local/bin/psiphon-tunnel-core" ]; then
+    backup_file "$HOME/.local/bin/psiphon-tunnel-core" \
+      "$root/ouc-bin/psiphon-tunnel-core" 755
+  elif [ -x /usr/local/bin/psiphon-tunnel-core ]; then
     backup_file /usr/local/bin/psiphon-tunnel-core \
       "$root/ouc-bin/psiphon-tunnel-core" 755
   fi
 }
 
+# The local OUC HTTP proxy port. Kept in one place so the bridge, the readiness
+# probe, and the exported proxy environment cannot drift apart.
+ouc_http_port() {
+  printf '%s\n' "${OUC_PROXY_HTTP_PORT:-8080}"
+}
+
 proxy_listening() {
-  local port="${1:-8080}"
+  local port="${1:-$(ouc_http_port)}"
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
 }
 
 # Export the OUC HTTP proxy for the OpenCode service and any children. The
 # bridge itself talks to localhost only, so NO_PROXY keeps that direct.
 export_ouc_proxy() {
-  local proxy="${OPENCODE_FREE_EGRESS_PROXY:-http://127.0.0.1:8080}"
+  local proxy="${OPENCODE_FREE_EGRESS_PROXY:-http://127.0.0.1:$(ouc_http_port)}"
   export OPENCODE_FREE_EGRESS_PROXY="$proxy"
   export HTTP_PROXY="$proxy"
   export HTTPS_PROXY="$proxy"
@@ -163,16 +201,44 @@ ouc_supervisor_running() {
 # Returns 0 only when the proxy accepts connections.
 ensure_ouc_stack() {
   local wait_seconds="${1:-90}"
+  local setup helper log
+
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+  esac
+
+  if ! command -v ouc >/dev/null 2>&1; then
+    setup="${OPENCODE_FREE_OUC_SETUP:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ouc-user/setup-ouc-user.sh}"
+    if [ "${OPENCODE_FREE_OUC_USER:-1}" != "0" ] && [ -x "$setup" ]; then
+      # No root and no controller: install the unprivileged Psiphon proxy. The
+      # installer is idempotent and leaves the stack stopped; this function
+      # starts it below.
+      log="${STARTUP_LOG:-$HOME/.opencode-unlimited-start.log}"
+      "$setup" --install-only >>"$log" 2>&1 || true
+      hash -r
+    fi
+  fi
+
+  # The launcher must load the patched install, not the stock checkout named
+  # by OUC_SOURCE. The installer cannot export into this shell, so do it here.
+  if [ -f "${OUC_INSTALL_DIR:-$HOME/.local/share/opencode-unlimited}/ouc.py" ]; then
+    export OUC_INSTALL_DIR="${OUC_INSTALL_DIR:-$HOME/.local/share/opencode-unlimited}"
+    unset OUC_SOURCE
+  fi
+
   if ! command -v ouc >/dev/null 2>&1; then
     return 1
   fi
 
   if ! ouc_supervisor_running; then
-    if [ -x "$HOME/start-opencode-unlimited.sh" ]; then
+    helper="$HOME/start-opencode-unlimited.sh"
+    [ -x "$helper" ] || helper="$HOME/.local/bin/start-opencode-unlimited.sh"
+    if [ -x "$helper" ]; then
       # The helper starts warp-svc, the supervisor, the HTTP bridge and a
       # detached WARP watchdog, then exits. Run it detached so a slow WARP
       # connection cannot hold the lifecycle hook open.
-      nohup bash "$HOME/start-opencode-unlimited.sh" \
+      nohup bash "$helper" \
         >>"${STARTUP_LOG:-$HOME/.opencode-unlimited-start.log}" 2>&1 \
         </dev/null 9>&- &
     else
@@ -184,7 +250,7 @@ ensure_ouc_stack() {
   local attempts=$((wait_seconds * 2))
   local attempt
   for attempt in $(seq 1 "$attempts"); do
-    proxy_listening 8080 && return 0
+    proxy_listening "$(ouc_http_port)" && return 0
     sleep 0.5
   done
   return 1

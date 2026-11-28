@@ -1,0 +1,44 @@
+--- a/ouc.py
++++ b/ouc.py
+@@ -2699,7 +2699,17 @@
+             return False, (f"port {self.cfg.psiphon_socks_port} is held by "
+                            f"pid {owner or '?'} ({cmd[:60] or 'unknown'}); refusing "
+                            f"to trust it")
+-        cfg_data = self.write_config(region)
++        budget = float(self.cfg.psiphon_start_wait if wait is None else wait)
++        # EstablishTunnelTimeoutSeconds is the tunnel core's own deadline. The
++        # cold-bootstrap retry passes a larger `wait`; without applying it to
++        # the config, the core still exits at the original budget and the retry
++        # only makes Python wait longer for a process that is already gone.
++        configured_wait = self.cfg.psiphon_start_wait
++        self.cfg.psiphon_start_wait = int(budget)
++        try:
++            cfg_data = self.write_config(region)
++        finally:
++            self.cfg.psiphon_start_wait = configured_wait
+         argv = [self.cfg.psiphon_bin, "-config", self.cfg.psiphon_config,
+                 "-formatNotices"]
+         self._connected.clear()
+@@ -2766,7 +2776,6 @@
+                      f"stopped ({detail[:120]})", "WARN")
+             return False, detail
+ 
+-        budget = float(self.cfg.psiphon_start_wait if wait is None else wait)
+         deadline = time.monotonic() + budget
+         while time.monotonic() < deadline:
+             if proc.poll() is not None:
+@@ -3334,7 +3343,13 @@
+                 pass
+             try:
+                 st = state.load()
+-                previous = (st.get("backend_before_fallback") or BACKEND_WARP)
++                # In a Psiphon-pinned deployment there is no WARP backend to
++                # hand back to. Keeping the state on Psiphon lets the
++                # supervisor's ensure_fallback() restart the tunnel on its next
++                # tick; rewinding to WARP pointed the bridge at a dead SOCKS
++                # port and the supervisor never repaired the fallback.
++                previous = (BACKEND_PSIPHON if cfg.backend_mode == BACKEND_PSIPHON
++                            else (st.get("backend_before_fallback") or BACKEND_WARP))
+                 state.update(active_backend=previous,
+                              active_socks_port=_bridge_socks_for(cfg, previous),
+                              backend_after_failed_fallback=previous,

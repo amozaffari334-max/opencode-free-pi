@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.11.2";
+export const BRIDGE_VERSION = "2.11.3";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -1233,6 +1233,55 @@ function extractJsonFragments(text) {
 }
 
 /**
+ * Extract a balanced JSON object that starts the response (after optional
+ * whitespace or an opening markdown fence).
+ *
+ * This is deliberately narrower than `extractJsonFragments`: it never scans
+ * past leading prose and never mines nested objects. That makes it safe for a
+ * protocol-looking response where the model appends echoed prompt text after a
+ * complete envelope. The leading object is the answer; the trailing text is
+ * not. A malformed leading object still returns nothing.
+ */
+function extractLeadingJsonFragment(text) {
+  const value = String(text ?? "");
+  let start = 0;
+  while (start < value.length && /\s/.test(value[start])) start++;
+  if (value.startsWith("```", start)) {
+    const newline = value.indexOf("\n", start);
+    if (newline === -1) return "";
+    start = newline + 1;
+    while (start < value.length && /\s/.test(value[start])) start++;
+  }
+  if (value[start] !== "{") return "";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < value.length; index++) {
+    const char = value[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{") depth++;
+    else if (char === "}") {
+      depth--;
+      if (depth === 0) return value.slice(start, index + 1);
+    }
+  }
+  return "";
+}
+
+/**
  * XML/DSML tool-call recovery.
  *
  * DeepSeek models occasionally ignore the JSON protocol and emit their native
@@ -1497,18 +1546,35 @@ export function parseModelOutput(text, availableToolNames = new Set()) {
     }
   }
 
+  // A complete leading protocol envelope may be followed by trailing prose.
+  // Some models echo the system prompt after a valid tool call; the envelope is
+  // still the answer. Only inspect the object that starts the response, never
+  // mine nested fragments, so a malformed envelope cannot leak tool arguments.
+  if (protocolLike) {
+    const leading = extractLeadingJsonFragment(raw);
+    if (leading) {
+      const normalized = normalizeParsed(tryParseJson(leading), availableToolNames);
+      if (normalized) {
+        if (normalized.type === "final" && !String(normalized.text).trim()) {
+          return { type: "empty", text: "" };
+        }
+        return normalized;
+      }
+    }
+    return { type: "empty", text: "" };
+  }
+
   // DeepSeek models sometimes emit native DSML/XML tool markup instead of the
   // JSON protocol. Recover those calls before falling back to a text answer.
-  // Never mine XML out of a response that started as a (malformed) JSON
-  // envelope: tool markup there is data or an injection attempt, not protocol.
-  const xmlCalls = protocolLike ? [] : parseXmlToolCalls(raw, availableToolNames);
+  // Protocol-looking responses already returned above, so XML markup here is
+  // ordinary text rather than a malformed JSON envelope.
+  const xmlCalls = parseXmlToolCalls(raw, availableToolNames);
   if (xmlCalls.length === 1) return { type: "tool_call", ...xmlCalls[0] };
   if (xmlCalls.length > 1) return { type: "tool_calls", calls: xmlCalls };
 
   // Some models return a bare tool-call object without a type field, or a
   // final answer that is not JSON. Prefer a recognizable tool call; otherwise
   // return the raw text so the user still sees the model's answer.
-  if (protocolLike) return { type: "empty", text: "" };
   return { type: "final", text: raw };
 }
 

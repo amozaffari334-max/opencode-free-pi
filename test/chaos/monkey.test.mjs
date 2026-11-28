@@ -499,6 +499,69 @@ test(
 );
 
 test(
+  "an empty retry drops high reasoning controls and asks for a direct answer",
+  { timeout: 45_000 },
+  async (t) => {
+    let attempt = 0;
+    const harness = await createHarness(t, {
+      catalog: [
+        {
+          providerID: "opencode",
+          modelID: "mock-free",
+          name: "Mock Free",
+          cost: [],
+          limit: { context: 131_072, output: 16_384 },
+          variants: [{ id: "max", settings: { reasoningEffort: "max" } }],
+        },
+      ],
+      promptHandler: async ({ mock, sessionId }) => {
+        attempt += 1;
+        if (attempt === 1) {
+          await mock.broadcastReasoning(sessionId, ["THINKING_ONLY;"]);
+          await mock.complete(sessionId, "");
+          return;
+        }
+        const envelope = JSON.stringify({ type: "final", text: "DIRECT_OK" });
+        await mock.broadcastDeltas(sessionId, [envelope]);
+        await mock.complete(sessionId, envelope);
+      },
+    });
+    const { bridge, mock } = harness;
+
+    const response = await httpRequest(bridge.port, {
+      key: bridge.key,
+      body: {
+        model: "mock-free:max",
+        messages: [{ role: "user", content: "answer directly" }],
+      },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.choices[0].message.content, "DIRECT_OK");
+    assert.equal(mock.sessionCreates.length, 2);
+    assert.equal(
+      mock.sessionCreates[0].model.variant,
+      "max",
+      "the first attempt keeps the requested high-effort variant",
+    );
+    assert.equal(
+      mock.sessionCreates[1].model.variant,
+      undefined,
+      "the retry must drop the high-effort variant",
+    );
+    assert.match(
+      bridge.log(),
+      /retrying once with a protocol reminder and default reasoning/,
+      "the fallback must say that it dropped reasoning controls",
+    );
+    await waitFor(() => bridge.ledger().length === 0, {
+      timeout: 3000,
+      label: "the retried session to be deleted",
+    });
+    t.diagnostic("empty-retry: variant=max first, default retry, status=200");
+  },
+);
+
+test(
   "an oversized upstream answer is capped and reported as a clean stream error",
   { timeout: 30_000 },
   async (t) => {

@@ -239,6 +239,8 @@ ouc_source_dir() {
     printf '%s\n' "$root/ouc-src"
   elif [ -f "$HOME/opencode-unlimited/install.sh" ]; then
     printf '%s\n' "$HOME/opencode-unlimited"
+  elif [ -f "$HOME/app/opencode-unlimited/install.sh" ]; then
+    printf '%s\n' "$HOME/app/opencode-unlimited"
   fi
 }
 
@@ -274,13 +276,26 @@ ensure_ouc_source() {
 install_ouc() {
   local root source psiphon
   root="$(persist_root)"
+
+  if ! sudo -n true >/dev/null 2>&1; then
+    if [ "${OPENCODE_FREE_OUC_USER:-1}" != "0" ] &&
+      [ -x "$SCRIPT_DIR/ouc-user/setup-ouc-user.sh" ]; then
+      log "Passwordless sudo is unavailable; installing the unprivileged Psiphon proxy"
+      if "$SCRIPT_DIR/ouc-user/setup-ouc-user.sh" --install-only >>"$STARTUP_LOG" 2>&1; then
+        export PATH="$HOME/.local/bin:$PATH"
+        hash -r
+        log "Unprivileged OpenCode Unlimited is installed"
+        return 0
+      fi
+      log "warning: unprivileged OpenCode Unlimited installation failed; see $STARTUP_LOG"
+    fi
+    log "warning: passwordless sudo is unavailable; cannot install OpenCode Unlimited"
+    return 1
+  fi
+
   source="$(ouc_source_dir || true)"
   if [ -z "$source" ]; then
     log "warning: OpenCode Unlimited installer not found; rate-limit rotation unavailable"
-    return 1
-  fi
-  if ! sudo -n true >/dev/null 2>&1; then
-    log "warning: passwordless sudo is unavailable; cannot install OpenCode Unlimited"
     return 1
   fi
 
@@ -305,6 +320,10 @@ install_ouc() {
 }
 
 ensure_ouc() {
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+  esac
   if command -v ouc >/dev/null 2>&1; then
     log "OpenCode Unlimited is installed"
   else
