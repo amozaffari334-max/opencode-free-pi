@@ -150,6 +150,22 @@ persist_ouc_assets() {
     done
   fi
 
+  # Preserve the Riseup helper source (and a prebuilt pair, when present) so a
+  # rebuilt Codespace can keep no-root proxy mode without another clone.
+  local helper_src
+  for helper_src in \
+    "${OUC_SOURCE_DIR:-$HOME/opencode-unlimited}/helpers/riseup-proxy" \
+    "$HOME/app/opencode-unlimited/helpers/riseup-proxy" \
+    "/usr/local/lib/opencode-unlimited/helpers/riseup-proxy" \
+    "$HOME/.local/share/opencode-unlimited/helpers/riseup-proxy"; do
+    if [ -d "$helper_src" ]; then
+      mkdir -p "$root/ouc-src/helpers"
+      rm -rf "$root/ouc-src/helpers/riseup-proxy"
+      cp -a "$helper_src" "$root/ouc-src/helpers/" 2>/dev/null || true
+      break
+    fi
+  done
+
   backup_file "$HOME/start-opencode-unlimited.sh" \
     "$root/start-opencode-unlimited.sh" 755
   for file in ouc ouc-supervise-user.py ouc-user-watchdog.sh \

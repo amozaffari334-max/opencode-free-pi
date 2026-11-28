@@ -111,6 +111,7 @@ test("packaged zip excludes live secrets and includes the rotation assets", () =
   assert.match(packager, /ouc-src/);
   assert.match(packager, /psiphon-tunnel-core/);
   assert.match(packager, /start\.sh/);
+  assert.match(packager, /helpers\/riseup-proxy/);
   assert.doesNotMatch(packager, /cp[^\n]*secrets\//);
   assert.match(packager, /secrets and runtime configuration are intentionally not included/i);
 });
@@ -139,13 +140,18 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
   assert.match(pinnedPatch, /ensure_fallback\(\) restarts the tunnel/);
   assert.match(setup, /server_entries\.txt/);
   assert.match(setup, /zlib\.decompress/);
+  assert.match(setup, /helpers\/riseup-proxy/);
+  assert.match(setup, /OUC_RISEUP_PROXY_SKIP_BUILD/);
+  assert.match(setup, /build\.sh/);
   assert.match(launcher, /OUC_BACKEND_MODE:-psiphon/);
+  assert.match(launcher, /OUC_RISEUP_MODE="\$\{OUC_RISEUP_MODE:-proxy\}"/);
   assert.match(launcher, /unset HTTP_PROXY HTTPS_PROXY ALL_PROXY/);
   assert.match(launcher, /SOURCE="\$\{OUC_INSTALL_DIR:-\$\{OUC_SOURCE/);
   assert.match(setup, /export OUC_INSTALL_DIR="\$INSTALL_DIR"/);
   assert.match(setup, /unset OUC_SOURCE/);
   assert.match(supervisor, /BACKEND_PSIPHON/);
   assert.match(supervisor, /active_socks_port=cfg\.psiphon_socks_port/);
+  assert.match(supervisor, /"OUC_RISEUP_MODE": "proxy"/);
   assert.match(watchdog, /ouc-supervise-user\.py/);
   assert.match(start, /OUC_PROXY_HTTP_PORT/);
   assert.match(patch, /EstablishTunnelTimeoutSeconds/);
@@ -155,9 +161,11 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
   assert.match(startupLib, /ouc-user\/setup-ouc-user\.sh/);
   assert.match(startupLib, /ouc_http_port/);
   assert.match(startupLib, /refresh_ouc_user_stack/);
+  assert.match(startupLib, /helpers\/riseup-proxy/);
   assert.match(startupLib, /-serverList/);
   assert.match(startupLib, /proxy_listening "\$\(ouc_http_port\)"/);
   assert.match(startupLib, /unset OUC_SOURCE/);
   assert.match(bootstrap, /\$SCRIPT_DIR\/ouc-user\/setup-ouc-user\.sh/);
+  assert.match(bootstrap, /helpers\/riseup-proxy/);
   assert.match(bootstrap, /OPENCODE_FREE_OUC_USER/);
 });

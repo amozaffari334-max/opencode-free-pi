@@ -425,8 +425,8 @@ For automatic WARP/Psiphon rotation on Linux, see the companion project
 [opencode-unlimited](https://github.com/aminmozaffari23-cmyk/opencode-unlimited).
 It rotates the address underneath a running OpenCode server, so this provider
 follows automatically. The Codespaces bootstrap installs it with the WARP proxy
-backend and keeps its source and Psiphon fallback in the persistent checkout
-directory.
+backend and keeps its source, Psiphon fallback, and the optional Riseup
+userspace helper in the persistent checkout directory.
 
 When the bridge sees a free-tier `429`, it asks OpenCode Unlimited for a fresh
 egress address, then retries the request once in a new OpenCode session. The
@@ -689,9 +689,9 @@ npm run package:codespace
 The archive is written to
 `dist/opencode-free-pi-<version>-codespace.zip`. It includes the source, tests,
 the no-lifecycle `.devcontainer/empty-test` config, the OpenCode Unlimited
-installer, and the Psiphon fallback binary. It deliberately excludes live keys,
-logs, PID files, sessions, and caches, so a fresh copy generates its own API key
-and srv.us URL.
+installer (including the Riseup userspace helper source), and the Psiphon
+fallback binary. It deliberately excludes live keys, logs, PID files, sessions,
+and caches, so a fresh copy generates its own API key and srv.us URL.
 
 Use it in any empty Codespace:
 
@@ -722,7 +722,8 @@ rebuilt, `$HOME` is recreated, but the scripts restore these files from
 - `secrets/srv.us-url` — the last assigned public URL, for reference
 - `config/pi/` — Pi `auth.json`, `settings.json`, and `models-store.json`
 - `config/opencode/opencode.json` — the OpenCode client config
-- `start-opencode-unlimited.sh` and `ouc-src/` — the rotation stack
+- `start-opencode-unlimited.sh` and `ouc-src/` — the rotation stack, including
+  the optional Riseup userspace helper source
 - `ouc-bin/psiphon-tunnel-core` — the Psiphon fallback binary
 
 Installed binaries and caches are not copied back. OpenCode, Pi, OpenCode

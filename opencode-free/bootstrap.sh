@@ -267,6 +267,12 @@ ensure_ouc_source() {
         backup_file "$root/ouc-src-repo/$file" "$root/ouc-src/$file" 755
       fi
     done
+    if [ -d "$root/ouc-src-repo/helpers/riseup-proxy" ]; then
+      mkdir -p "$root/ouc-src/helpers"
+      rm -rf "$root/ouc-src/helpers/riseup-proxy"
+      cp -a "$root/ouc-src-repo/helpers/riseup-proxy" \
+        "$root/ouc-src/helpers/" 2>/dev/null || true
+    fi
     return 0
   fi
   log "warning: could not fetch OpenCode Unlimited source"

@@ -3,11 +3,14 @@
 #
 # This is the deployment path for hosts that have no passwordless sudo, no
 # /dev/net/tun, and no global IPv6 (containers, CI runners, unprivileged VMs).
-# It runs OUC in portable proxy mode with Psiphon as the only egress backend:
+# It runs OUC in portable proxy mode with Psiphon as the pinned egress backend
+# and carries the bundled Riseup userspace helper for opt-in third-rung use:
 #
 #   * OUC's controller, supervisor and HTTP-to-SOCKS bridge run as the current
 #     user under ~/.local/state/opencode-unlimited
 #   * Psiphon is installed under ~/.local/bin and pinned with OUC_BACKEND_MODE
+#   * the Riseup helper is built under ~/.local/share/opencode-unlimited when
+#     Go is available; it needs no root and no /dev/net/tun
 #   * the local HTTP proxy listens on 127.0.0.1:8080 by default
 #
 # Usage:
@@ -24,6 +27,9 @@
 #   OUC_PSIPHON_START_WAIT     per-region tunnel budget (default 45)
 #   OUC_ROTATION_TIMEOUT       whole rotation budget (default 45)
 #   OUC_PSIPHON_BIN_SRC        install this Psiphon binary instead of downloading
+#   OUC_RISEUP_PROXY_SKIP_BUILD
+#                              1 = carry the Riseup helper source but do not
+#                              compile sing-box (fast installs)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,7 +48,7 @@ for arg in "$@"; do
   case "$arg" in
     --install-only | --no-start) START=0 ;;
     -h | --help)
-      sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -111,6 +117,50 @@ if [ "$(cd "$SOURCE" && pwd)" != "$(cd "$INSTALL_DIR" && pwd)" ]; then
   install -m 0755 "$SOURCE/ouc.py" "$INSTALL_DIR/ouc.py"
 fi
 chmod 0755 "$INSTALL_DIR/ouc.py"
+
+# ------------------------------------------------------- Riseup userspace proxy
+# Carry the bundled helper so a no-root host can use Riseup as a third rung
+# without TUN or host-mode OpenVPN. Psiphon remains the pinned backend by
+# default; this only makes OUC_RISEUP_MODE=proxy (or OUC_BACKEND_MODE=auto)
+# usable. A missing helper or toolchain is not fatal.
+HELPER_SRC="$SOURCE/helpers/riseup-proxy"
+HELPER_DST="$INSTALL_DIR/helpers/riseup-proxy"
+if [ -d "$HELPER_SRC" ]; then
+  if [ "$(cd "$HELPER_SRC" && pwd)" != "$(cd "$HELPER_DST" 2>/dev/null && pwd || true)" ]; then
+    mkdir -p "$HELPER_DST"
+    cp -a "$HELPER_SRC/." "$HELPER_DST/"
+  fi
+  if [ -x "$HELPER_DST/bin/ouc-riseup-proxy" ] &&
+    [ -x "$HELPER_DST/bin/sing-box" ]; then
+    ok "Riseup userspace proxy is already built"
+  elif [ "${OUC_RISEUP_PROXY_SKIP_BUILD:-0}" = "1" ]; then
+    say "Riseup helper source copied; build it with $HELPER_DST/build.sh"
+  elif [ -n "${OUC_RISEUP_PROXY_BIN:-}" ] && [ -x "$OUC_RISEUP_PROXY_BIN" ]; then
+    ok "Riseup userspace proxy: operator helper $OUC_RISEUP_PROXY_BIN"
+  else
+    go_bin="${GO:-$(command -v go 2>/dev/null || true)}"
+    for candidate in /usr/local/go/bin/go "$HOME/.local/go/bin/go" \
+      "$HOME/go/bin/go"; do
+      [ -n "$go_bin" ] && break
+      [ -x "$candidate" ] && go_bin="$candidate"
+    done
+    if [ -n "$go_bin" ] && [ -x "$HELPER_DST/build.sh" ]; then
+      say "Building the Riseup userspace proxy (sing-box, strict TLS)"
+      if OUC_RISEUP_BUILD_CACHE="${OUC_RISEUP_BUILD_CACHE:-$STATE_DIR/riseup/build-cache}" \
+        GO="$go_bin" bash "$HELPER_DST/build.sh" \
+        --prefix "$HELPER_DST/bin" >>"$STATE_DIR/riseup-build.log" 2>&1; then
+        ok "Riseup userspace proxy installed in $HELPER_DST/bin"
+      else
+        warn "could not build the Riseup proxy; see $STATE_DIR/riseup-build.log"
+        warn "Psiphon remains available; rerun with Go, or set OUC_RISEUP_PROXY_BIN"
+      fi
+    else
+      say "Riseup helper source copied; Go is unavailable, so it was not built"
+    fi
+  fi
+else
+  say "Riseup helper source is not in this checkout; proxy mode stays unavailable"
+fi
 
 # ------------------------------------------------------------- OUC patches
 # Older OUC ignored the caller's larger `wait` budget inside Psiphon's own
@@ -250,6 +300,7 @@ cat <<EOF
     source:     $INSTALL_DIR/ouc.py
     state:      $STATE_DIR
     proxy:      http://127.0.0.1:$HTTP_PORT
+    riseup:     ${HELPER_DST}/bin (optional, proxy mode)
 EOF
 
 if [ "$START" -eq 0 ]; then

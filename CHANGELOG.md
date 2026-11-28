@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.5] - 2026-11-28
+
+### Added
+
+- The unprivileged OUC installer now carries and, when Go is available,
+  builds the bundled Riseup userspace proxy under
+  `~/.local/share/opencode-unlimited/helpers/riseup-proxy/bin`. It needs no
+  root and no `/dev/net/tun`, so `OUC_BACKEND_MODE=auto` or `riseup` can use
+  the third rung on hosts where Psiphon is exhausted.
+- The launcher and user supervisor default `OUC_RISEUP_MODE` to `proxy` on
+  these no-root hosts. Psiphon remains the pinned backend unless the operator
+  chooses the ladder.
+- `setup-ouc-user.sh` accepts `OUC_RISEUP_PROXY_SKIP_BUILD=1` for fast
+  installs, and the Codespace packager/persistence layer now carries the helper
+  source and any prebuilt pair.
+
 ## [2.11.4] - 2026-11-28
 
 ### Fixed

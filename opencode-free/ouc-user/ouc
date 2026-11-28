@@ -14,6 +14,10 @@ export OUC_FORCE_MODE="${OUC_FORCE_MODE:-portable}"
 export OUC_TARGET_HOME="${OUC_TARGET_HOME:-$HOME}"
 export OUC_WARP_MODE="${OUC_WARP_MODE:-proxy}"
 export OUC_BACKEND_MODE="${OUC_BACKEND_MODE:-psiphon}"
+# The unprivileged host has no TUN and no root, so Riseup uses the bundled
+# userspace helper. The ladder is still pinned to Psiphon by default; set
+# OUC_BACKEND_MODE=auto or riseup to use the third rung.
+export OUC_RISEUP_MODE="${OUC_RISEUP_MODE:-proxy}"
 export OUC_VERIFY="${OUC_VERIFY:-0}"
 export OUC_DISABLE_KILL_SWITCH="${OUC_DISABLE_KILL_SWITCH:-1}"
 export OUC_PIN="${OUC_PIN:-0}"

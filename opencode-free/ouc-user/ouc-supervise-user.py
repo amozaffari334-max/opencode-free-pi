@@ -22,6 +22,7 @@ DEFAULTS = {
     "OUC_TARGET_HOME": HOME,
     "OUC_WARP_MODE": "proxy",
     "OUC_BACKEND_MODE": "psiphon",
+    "OUC_RISEUP_MODE": "proxy",
     "OUC_VERIFY": "0",
     "OUC_DISABLE_KILL_SWITCH": "1",
     "OUC_PIN": "0",

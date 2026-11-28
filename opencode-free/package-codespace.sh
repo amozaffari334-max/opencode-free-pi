@@ -80,6 +80,11 @@ if [ -n "$OUC_SOURCE" ]; then
   for file in install.sh uninstall.sh ouc.py opencode-warp; do
     copy_asset "$OUC_SOURCE/$file" "$PROJECT/.opencode-free/ouc-src/$file" 755
   done
+  if [ -d "$OUC_SOURCE/helpers/riseup-proxy" ]; then
+    mkdir -p "$PROJECT/.opencode-free/ouc-src/helpers"
+    cp -a "$OUC_SOURCE/helpers/riseup-proxy" \
+      "$PROJECT/.opencode-free/ouc-src/helpers/" 2>/dev/null || true
+  fi
 else
   echo "warning: OpenCode Unlimited source not found; bootstrap will try to clone it" >&2
 fi
@@ -128,7 +133,8 @@ echo "Created $OUT ($SIZE)"
 echo
 echo "Contents include:"
 echo "  - project source, tests, and .devcontainer configs"
-echo "  - .opencode-free/ouc-src and the Psiphon fallback binary"
+echo "  - .opencode-free/ouc-src (including the Riseup helper source) and the"
+echo "    Psiphon fallback binary"
 echo "  - start.sh, which bootstraps and starts everything"
 echo
 echo "Not included (generated on first start):"

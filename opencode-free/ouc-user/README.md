@@ -18,6 +18,8 @@ them through `http://127.0.0.1:8080`.
 * Python 3.10 or newer
 * `curl` and `patch`
 * outbound network access (Psiphon's own relays must be reachable)
+* optional: Go 1.21+ (plus `git` and `patch`) to build the bundled Riseup
+  userspace proxy; Psiphon works without it
 
 ## Install and start
 
@@ -35,8 +37,10 @@ The installer:
 4. installs `psiphon-tunnel-core` under `~/.local/bin` (or uses
    `OUC_PSIPHON_BIN_SRC`)
 5. installs `ouc`, the user supervisor, the watchdog, and the start helper
-6. seeds Psiphon's signed server list and extracts its embedded server entries
-7. starts the stack and verifies that the proxy egress differs from direct
+6. copies and, when Go is available, builds the bundled Riseup userspace proxy
+   under `~/.local/share/opencode-unlimited/helpers/riseup-proxy/bin`
+7. seeds Psiphon's signed server list and extracts its embedded server entries
+8. starts the stack and verifies that the proxy egress differs from direct
    egress
 
 Use `--install-only` to stop before starting the stack. This is what
@@ -58,6 +62,23 @@ export OPENCODE_FREE_ROTATE_ON_429=1
 
 OpenCode itself must inherit the proxy. `start-remote.sh` restarts the OpenCode
 service when it is already running without `HTTP_PROXY`/`HTTPS_PROXY`.
+
+## Use Riseup as an opt-in third rung
+
+Psiphon stays the pinned backend (`OUC_BACKEND_MODE=psiphon`) because it needs
+no root and no TUN. The bundled Riseup helper is installed in proxy mode, so it
+can take over when Psiphon's regions are exhausted:
+
+```bash
+export OUC_BACKEND_MODE=auto      # WARP -> Psiphon -> Riseup ladder
+# or pin the third rung directly:
+export OUC_BACKEND_MODE=riseup
+~/.local/bin/start-opencode-unlimited.sh
+```
+
+The helper verifies the gateway certificate with strict TLS; there is no
+fail-open path. `OUC_RISEUP_PROXY_SKIP_BUILD=1` keeps the source but skips the
+sing-box compile, and `OUC_RISEUP_PROXY_BIN` can point at an equivalent helper.
 
 ## Verify
 
