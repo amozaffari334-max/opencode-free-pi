@@ -1046,8 +1046,13 @@ function normalizeToolCall(value, availableNames) {
     {};
   if (typeof args === "string") args = parseMaybeJson(args);
   if (!name || typeof args !== "object" || args === null || Array.isArray(args)) return null;
+  const mapped = mapToolName(String(name), availableNames);
+  // A tool call is executable only when the caller declared that tool. The
+  // model is untrusted input: an invented name must never reach Pi, even when
+  // it arrives inside a syntactically valid protocol envelope.
+  if (!availableNames.has(mapped)) return null;
   return {
-    name: mapToolName(String(name), availableNames),
+    name: mapped,
     arguments: args,
   };
 }
@@ -1056,7 +1061,9 @@ function normalizeParsed(value, availableNames) {
   if (value === null || value === undefined) return null;
   if (Array.isArray(value)) {
     const calls = value.map((item) => normalizeToolCall(item, availableNames)).filter(Boolean);
-    return calls.length > 0 ? { type: "tool_calls", calls } : null;
+    return calls.length > 0 && calls.length === value.length
+      ? { type: "tool_calls", calls }
+      : null;
   }
   if (typeof value !== "object") return null;
 
@@ -1072,7 +1079,9 @@ function normalizeParsed(value, availableNames) {
     const raw = value.calls || value.tool_calls || value.toolCalls;
     if (Array.isArray(raw)) {
       const calls = raw.map((item) => normalizeToolCall(item, availableNames)).filter(Boolean);
-      return calls.length > 0 ? { type: "tool_calls", calls } : null;
+      return calls.length > 0 && calls.length === raw.length
+        ? { type: "tool_calls", calls }
+        : null;
     }
   }
   if (value.name || value.tool || value.function?.name) {
@@ -1525,24 +1534,47 @@ export function parseModelOutput(text, availableToolNames = new Set()) {
   const protocolLike =
     /^\s*(?:```(?:json)?\s*)?\{\s*"(?:type|pi_tool_call)"\s*:/i.test(raw);
 
-  const candidates = [raw];
+  const isToolResult = (value) =>
+    value.type === "tool_call" || value.type === "tool_calls";
+
+  // Only the response itself, a whole-response fenced envelope, or a leading
+  // envelope may authorize a tool call. A JSON example embedded in prose or a
+  // code fence must stay text: otherwise any document, web page, or tool result
+  // containing {"type":"tool_call",...} becomes an executable instruction.
+  const candidates = [{ text: raw, authoritative: true }];
   for (const match of raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
-    candidates.push(match[1].trim());
+    const before = raw.slice(0, match.index).trim();
+    const after = raw.slice(match.index + match[0].length).trim();
+    candidates.push({
+      text: match[1].trim(),
+      authoritative: before === "" && after === "",
+    });
   }
-  // When the whole response is a malformed protocol envelope, do not mine
-  // balanced objects out of it: they may be tool arguments (or argument text)
-  // that must never become visible answer content.
-  if (!protocolLike) candidates.push(...extractJsonFragments(raw));
 
   for (const candidate of candidates) {
-    const parsed = tryParseJson(candidate);
+    const parsed = tryParseJson(candidate.text);
     const normalized = normalizeParsed(parsed, availableToolNames);
     if (normalized) {
+      if (isToolResult(normalized) && !candidate.authoritative) continue;
       if (normalized.type === "final" && !String(normalized.text).trim()) {
-        if (raw === candidate) return { type: "empty", text: "" };
+        if (raw === candidate.text) return { type: "empty", text: "" };
         continue;
       }
       return normalized;
+    }
+  }
+
+  // Plain prose may contain a fenced or inline final envelope, and that is
+  // safe to recover. Tool calls are deliberately not mined here.
+  if (!protocolLike) {
+    for (const fragment of extractJsonFragments(raw)) {
+      const normalized = normalizeParsed(
+        tryParseJson(fragment),
+        availableToolNames,
+      );
+      if (normalized?.type === "final" && String(normalized.text).trim()) {
+        return normalized;
+      }
     }
   }
 

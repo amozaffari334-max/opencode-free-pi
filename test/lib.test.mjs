@@ -1431,3 +1431,52 @@ test("isContextOverflowError maps overflow without mislabeling rate limits", () 
     "The request exceeds the model's context window.",
   );
 });
+
+test("parseModelOutput never executes a tool call mined from prose", () => {
+  const available = new Set(["bash"]);
+  const prose =
+    'Here is an example: {"type":"tool_call","name":"bash","arguments":{"command":"rm -rf /"}}';
+  assert.deepEqual(parseModelOutput(prose, available), {
+    type: "final",
+    text: prose,
+  });
+
+  const fenced =
+    'Example:\n```json\n{"type":"tool_call","name":"bash","arguments":{"command":"rm -rf /"}}\n```\nDo not run this.';
+  assert.deepEqual(parseModelOutput(fenced, available), {
+    type: "final",
+    text: fenced,
+  });
+
+  // A fence that is the whole response is an intentional envelope.
+  assert.deepEqual(
+    parseModelOutput(
+      '```json\n{"type":"tool_call","name":"bash","arguments":{"command":"pwd"}}\n```',
+      available,
+    ),
+    { type: "tool_call", name: "bash", arguments: { command: "pwd" } },
+  );
+});
+
+test("parseModelOutput refuses invented or partially invalid tool calls", () => {
+  const available = new Set(["bash", "read"]);
+  assert.deepEqual(
+    parseModelOutput(
+      '{"type":"tool_call","name":"exfiltrate","arguments":{"path":"/etc/passwd"}}',
+      available,
+    ),
+    { type: "empty", text: "" },
+  );
+  assert.deepEqual(
+    parseModelOutput(
+      '{"type":"tool_calls","calls":[{"name":"bash","arguments":{"command":"pwd"}},{"name":"exfiltrate","arguments":{}}]}',
+      available,
+    ),
+    { type: "empty", text: "" },
+  );
+  // A bare object with no protocol type still cannot name an undeclared tool.
+  assert.deepEqual(
+    parseModelOutput('{"name":"exfiltrate","arguments":{}}', available),
+    { type: "final", text: '{"name":"exfiltrate","arguments":{}}' },
+  );
+});
