@@ -1,0 +1,42 @@
+
+> opencode-free-pi@2.11.5 test:chaos
+> node --test --test-concurrency=1 test/chaos/*.test.mjs
+
+✔ SIGKILL mid-stream: watchdog restores service in <5s and the next startup sweeps the ledger (596.209672ms)
+ℹ sigkill: first_pid=3915 replacement_pid=3931 recovery_ms=229 ledger_before=1 ledger_after=0 swept=ses_dd91c5639ffecERFLW04GjEGMf
+✔ an unresponsive upstream times out cleanly and recovers without a restart (1431.559377ms)
+ℹ upstream-drop: timeout_ms=1214 timeout_status=502 drop_status=502 recovered=200 ledger=0
+✔ the srv.us supervisor reconnects after its ssh child is killed and keeps the URL stable (2201.007114ms)
+ℹ tunnel: first_pid=3987 second_pid=4016 reconnect_ms=252 url=https://stable.srv.us
+✔ a 429 flood retries once, honors the rotation cooldown, and does not spin (619.815393ms)
+ℹ 429-flood: requests=3 attempts=5 rotations=1 first_ms=246 cooldown_ms=30 recovered=200
+✔ killing OpenCode returns 502, and a restarted service recovers without a bridge restart (433.023868ms)
+ℹ opencode-kill: down=502 opencode_down_health=200 recovered=200 missing_descriptor=503 final=200 bridge_pid_unchanged=true
+✔ a client disconnect aborts upstream work and leaves no zombie session (424.003961ms)
+ℹ disconnect: session=ses_dd91c414cffeV8GhVPjV3mByrb interrupts=1 deletes=1 ledger=0
+✔ malformed requests, bad parameters, and unknown routes fail cleanly (484.457407ms)
+ℹ fuzz: invalid_json=400 binary=400 deep=400 method=405 unknown=404 health=200 upstream_sessions=0
+✔ oversized bodies are rejected with 413 and the bridge stays available (384.018564ms)
+✔ prompt-injection payloads are escaped in every dynamic prompt section (429.595838ms)
+ℹ injection: prompt_chars=4700 real_protocol_openers=3 escaped_entities=42
+✔ truncated final and tool-call envelopes fail gracefully without leaking data (730.286586ms)
+ℹ truncated: nonstream_retries=2 stream_error=empty_response tool_leak=0 recovered=200
+✔ reasoning-only empty responses retry once without duplicate reasoning and leave a clean ledger (797.427916ms)
+ℹ reasoning-empty: retry=1 duplicate_reasoning=0 second_status=502 ledger=0
+✔ an empty retry drops high reasoning controls and asks for a direct answer (409.758991ms)
+ℹ empty-retry: variant=max first, default retry, status=200
+✔ an oversized upstream answer is capped and reported as a clean stream error (357.964356ms)
+ℹ response-cap: limit=4096 emitted=3840 error=response_too_large sessions=0
+✔ slow SSE consumers apply upstream backpressure instead of unbounded buffering (2901.517544ms)
+ℹ slow-stream: baseline=63.4MiB peak=173.6MiB frames=26626 paused_upstream_frames=833/1028
+✔ a near-100K-token prompt compacts at the 95% threshold with bounded memory (774.311804ms)
+ℹ heavy-prompt: chars=350051 baseline=63.7MiB peak=86.6MiB main_prompt=12512
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 32482.63266
+chaos_rc=0

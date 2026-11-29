@@ -1,0 +1,856 @@
+re-running as root (test suite needs to install and manipulate firewalls)
+
+opencode-unlimited test suite — 2026-11-29T10:38:37Z
+root=0  offline_only=1  test_timeout=240s
+systemd --user usable: no
+logs: /workspaces/opencode-unlimited-2.7.3/tests/logs
+
+
+=================== offline Riseup gateway, rotation, relay and failure recovery
+  [32mPASS[0m offline Riseup gateway, rotation, relay and failure recovery
+  [32mPASS[0m t107_riseup_backend
+
+=================== offline bundled Riseup userspace proxy and strict-TLS build policy
+  [32mPASS[0m offline bundled Riseup userspace proxy and strict-TLS build policy
+  [32mPASS[0m t108_riseup_proxy_helper
+
+=================== offline datastore faults and mixed rotation contention
+  [32mPASS[0m offline datastore faults and mixed rotation contention
+  [32mPASS[0m t106_fault_injection_and_mixed_concurrency
+
+=================== bridge telemetry rotation, permissions and hostname redaction
+  [32mPASS[0m bridge telemetry rotation, permissions and hostname redaction
+  [32mPASS[0m t105_bridge_log_rotation_and_perms
+
+=================== offline CLI TTL return and failed-return bounce
+  [32mPASS[0m offline CLI TTL return and failed-return bounce
+  [32mPASS[0m t101_psiphon_to_warp_ttl_return
+
+=================== offline simulated two-region wrap and cache transaction
+  [32mPASS[0m offline simulated two-region wrap and cache transaction
+  [32mPASS[0m t102_psiphon_region_wraparound_cache_bust
+
+=================== offline PTY and CLI four-turn ping-pong
+  [32mPASS[0m offline PTY and CLI four-turn ping-pong
+  [32mPASS[0m t103_tui_cli_full_pingpong
+
+=================== offline concurrent CLI rotation contention
+  [32mPASS[0m offline concurrent CLI rotation contention
+  [32mPASS[0m t104_concurrent_pingpong_monkey_chaos
+
+=================== no advertising / signatures anywhere in the shipped tree
+      shipped files containing an ad signature: none
+      code that writes an agent-rules file: none
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m no advertising / signatures anywhere in the shipped tree
+  [32mPASS[0m t01_no_advertising_in_tree
+
+=================== lane wrapper is byte-transparent (no output mangling)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      direct: 66616b652d6f70656e636f6465206172672d636f756e743d320a414e53493a201b5b313b33316d7265641b5b306d0a6e6f2d747261696c696e672d6e65776c696e652d6d61726b6572
+      lane  : 66616b652d6f70656e636f6465206172672d636f756e743d320a414e53493a201b5b313b33316d7265641b5b306d0a6e6f2d747261696c696e672d6e65776c696e652d6d61726b6572
+  [32mPASS[0m lane wrapper is byte-transparent (no output mangling)
+  [32mPASS[0m t02_lane_is_transparent
+
+=================== detects the real quota message opencode 1.19 writes
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      offset advanced to 291
+  [32mPASS[0m detects the real quota message opencode 1.19 writes
+  [32mPASS[0m t03_detect_real_message
+
+=================== same wall bytes cannot trigger twice, a rewritten log is re-read
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m same wall bytes cannot trigger twice, a rewritten log is re-read
+  [32mPASS[0m t04_detection_is_idempotent
+
+=================== still detects the legacy QuotaExceeded wording
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m still detects the legacy QuotaExceeded wording
+  [32mPASS[0m t05_detects_legacy_message
+
+=================== cooldown blocks a second rotation, pending survives it
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m cooldown blocks a second rotation, pending survives it
+  [32mPASS[0m t06_cooldown_and_pending
+
+=================== an unreachable egress never lands in the blacklist
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      blacklist after a rotation with unknown old block: []
+      blacklist: ["2a09:bac5:b002:1d37"]
+  [32mPASS[0m an unreachable egress never lands in the blacklist
+  [32mPASS[0m t07_blacklist_never_empty
+
+=================== registration path waits for the delete to clear and finishes < 30s
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      rotation took 11.66s
+      warp-cli rejections caused by racing the delete: 0
+  [32mPASS[0m registration path waits for the delete to clear and finishes < 30s
+  [32mPASS[0m t08_rotation_respects_settle
+
+=================== transient registration failures are retried with backoff
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      failed registration attempts before success: 2
+  [32mPASS[0m transient registration failures are retried with backoff
+  [32mPASS[0m t09_retry_with_backoff
+
+=================== failed rotation never leaves the machine firewalled
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      recorded error: no fresh /64 available right now; every candidate was spent or unverifiable [not
+  [32mPASS[0m failed rotation never leaves the machine firewalled
+  [32mPASS[0m t10_failure_keeps_internet
+
+=================== successful rotation re-installs the kill-switch
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m successful rotation re-installs the kill-switch
+  [32mPASS[0m t11_firewall_restored_on_success
+
+=================== OUC_DISABLE_KILL_SWITCH=1 disables the guard entirely
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      rotation works with the guard disabled
+  [32mPASS[0m OUC_DISABLE_KILL_SWITCH=1 disables the guard entirely
+  [32mPASS[0m t12_disable_killswitch_env
+
+=================== portable supervisor: start / status / stop, single instance
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      pid before/after second start: 8037 / 8037
+  [32mPASS[0m portable supervisor: start / status / stop, single instance
+  [32mPASS[0m t13_portable_lifecycle
+
+=================== supervisor auto-rotates when a wall appears (end of pipeline)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      supervisor rotated after 4s (hops=1)
+  [32mPASS[0m supervisor auto-rotates when a wall appears (end of pipeline)
+  [32mPASS[0m t14_supervisor_does_the_rotation
+
+=================== supervisor repairs a dead tunnel without deadlocking
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      tunnel back after 23s; guard restored after +2s (True)
+  [32mPASS[0m supervisor repairs a dead tunnel without deadlocking
+  [32mPASS[0m t15_supervisor_repairs_dead_tunnel
+
+=================== supervisor log rotates instead of growing forever
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m supervisor log rotates instead of growing forever
+  [32mPASS[0m t16_log_rotation
+
+=================== a corrupt state file is recovered, not fatal
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a corrupt state file is recovered, not fatal
+  [32mPASS[0m t17_state_corruption_recovery
+  [33mSKIP[0m t18_install_portable — legacy installer test requires explicit OUC_TEST_DISPOSABLE_HOST=1
+  [33mSKIP[0m t19_install_systemd_unit — legacy installer test requires explicit OUC_TEST_DISPOSABLE_HOST=1
+  [33mSKIP[0m t20_install_idempotent — legacy installer test requires explicit OUC_TEST_DISPOSABLE_HOST=1
+  [33mSKIP[0m t21_uninstall_complete — legacy installer test requires explicit OUC_TEST_DISPOSABLE_HOST=1
+
+=================== doctor reports a coherent picture
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      doctor exit code: 1 (1 is fine here: no real tunnel in the sandbox)
+  [32mPASS[0m doctor reports a coherent picture
+  [32mPASS[0m t22_doctor
+
+=================== a /64 we already exhausted is skipped, not handed to the user again
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      skipped the spent block: 2a09:bac5:b003:1d37
+  [32mPASS[0m a /64 we already exhausted is skipped, not handed to the user again
+  [32mPASS[0m t23_blacklist_skips_spent_block
+
+=================== default rotation is rotate-keys (seconds, no re-registration)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      rotation took 2.48s via rotate-keys#1
+  [32mPASS[0m default rotation is rotate-keys (seconds, no re-registration)
+  [32mPASS[0m t24_fast_path_rotate_keys
+
+=================== a recycled /64 is detected and another one is requested
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      attempts: ['rotate-keys#1', 'rotate-keys#2']
+  [32mPASS[0m a recycled /64 is detected and another one is requested
+  [32mPASS[0m t25_recycled_block_is_retried
+
+=================== success means opencode answered, not merely that the address changed
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      verified=True attempts=2
+  [32mPASS[0m success means opencode answered, not merely that the address changed
+  [32mPASS[0m t26_verification_gates_success
+
+=================== ipv6 pin: install, idempotent, status, remove, disable
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m ipv6 pin: install, idempotent, status, remove, disable
+  [32mPASS[0m t27_pin_lifecycle
+
+=================== ouc verify reports the truth about the current block
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      healthy block -> exit 0
+      walled block -> exit 1
+  [32mPASS[0m ouc verify reports the truth about the current block
+  [32mPASS[0m t28_verify_command
+
+=================== no TUN device means proxy mode, and proxy mode never touches the firewall
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m no TUN device means proxy mode, and proxy mode never touches the firewall
+  [32mPASS[0m t40_proxy_mode_config
+
+=================== proxy mode: rotate-keys + a real request through the HTTP proxy
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+owned sandbox process pid=9826 sandbox=/tmp/ouc-test.pEE2OE argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:18081', '--dynamic']
+  [32mPASS[0m proxy mode: rotate-keys + a real request through the HTTP proxy
+  [32mPASS[0m t41_proxy_rotation_verified
+
+=================== the HTTP->SOCKS5 bridge really proxies a CONNECT request
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m the HTTP->SOCKS5 bridge really proxies a CONNECT request
+  [32mPASS[0m t42_bridge_end_to_end
+
+=================== status and doctor explain proxy mode (ports, bridge, egress family)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m status and doctor explain proxy mode (ports, bridge, egress family)
+  [32mPASS[0m t43_proxy_status_and_doctor
+  [33mSKIP[0m t44_proxy_installer — legacy installer test requires explicit OUC_TEST_DISPOSABLE_HOST=1
+
+=================== ouc run: on a free-limit wall it finds a working block and continues the session
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m ouc run: on a free-limit wall it finds a working block and continues the session
+  [32mPASS[0m t46_run_resumes_after_wall
+
+=================== ouc run: a normal run makes exactly one opencode call and resumes nothing
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m ouc run: a normal run makes exactly one opencode call and resumes nothing
+  [32mPASS[0m t47_run_without_wall_is_one_call
+
+=================== ouc run: it gives up honestly after OUC_RESUME_MAX resumes (no infinite loop)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m ouc run: it gives up honestly after OUC_RESUME_MAX resumes (no infinite loop)
+  [32mPASS[0m t48_run_stops_after_resume_max
+
+=================== ouc resume: verifies the block first, then continues with -s/-m
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m ouc resume: verifies the block first, then continues with -s/-m
+  [32mPASS[0m t49_resume_command_verifies_then_continues
+
+=================== ouc run: with OUC_RESUME_USE_SESSION_ID=1 it resumes the exact session (-s)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m ouc run: with OUC_RESUME_USE_SESSION_ID=1 it resumes the exact session (-s)
+  [32mPASS[0m t50_run_can_resume_by_session_id
+
+=================== state lock/dir work for the non-root user, not just root (regression)
+  [32mPASS[0m state lock/dir work for the non-root user, not just root (regression)
+  [32mPASS[0m t51_state_lock_shared_by_root_and_user
+
+=================== watchdog brings the supervisor back after kill -9
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+owned sandbox process pid=10405 sandbox=/tmp/ouc-test.81diXJ argv=['python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'watchdog']
+owned sandbox process pid=10419 sandbox=/tmp/ouc-test.81diXJ argv=['/bin/sh', '-c', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_probe.sh']
+owned sandbox process pid=10420 sandbox=/tmp/ouc-test.81diXJ argv=['/bin/bash', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_probe.sh']
+  [32mPASS[0m watchdog brings the supervisor back after kill -9
+  [32mPASS[0m t52_watchdog_restarts_a_dead_supervisor
+
+=================== watchdog restarts a supervisor that is alive but has stopped breathing
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+owned sandbox process pid=10500 sandbox=/tmp/ouc-test.NU9bMm argv=['python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'watchdog', '--verbose']
+owned sandbox process pid=10520 sandbox=/tmp/ouc-test.NU9bMm argv=['/bin/sh', '-c', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_probe.sh']
+owned sandbox process pid=10521 sandbox=/tmp/ouc-test.NU9bMm argv=['/bin/bash', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_probe.sh']
+  [32mPASS[0m watchdog restarts a supervisor that is alive but has stopped breathing
+  [32mPASS[0m t53_watchdog_notices_a_silent_supervisor
+
+=================== a second start is refused and the watchdog leaves a healthy one alone
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+owned sandbox process pid=10589 sandbox=/tmp/ouc-test.JoUid5 argv=['python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'start', '--portable']
+  [32mPASS[0m a second start is refused and the watchdog leaves a healthy one alone
+  [32mPASS[0m t54_only_one_supervisor_ever
+
+=================== a step left running by a crash is retried, not lost or duplicated
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a step left running by a crash is retried, not lost or duplicated
+  [32mPASS[0m t55_journal_reconciles_an_interrupted_step
+
+=================== a corrupted journal is replaced, never fatal
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a corrupted journal is replaced, never fatal
+  [32mPASS[0m t56_journal_survives_corruption
+
+=================== the conversation is recycled on schedule and the journal carries the work
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m the conversation is recycled on schedule and the journal carries the work
+  [32mPASS[0m t57_conversation_is_recycled
+
+=================== only one agent run at a time
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+owned sandbox process pid=10793 sandbox=/tmp/ouc-test.HvocXI argv=['python3', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/agent_probe.py', 'hold-lock', '/workspaces/opencode-unlimited-2.7.3/ouc.py', '25']
+  [32mPASS[0m only one agent run at a time
+  [32mPASS[0m t58_second_agent_is_refused
+
+=================== a rate limit is waited out — no rotation, no spent block
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a rate limit is waited out — no rotation, no spent block
+  [32mPASS[0m t59_rate_limit_never_rotates
+
+=================== a network problem keeps still: no rotation, no burned block
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a network problem keeps still: no rotation, no burned block
+  [32mPASS[0m t60_network_problem_never_rotates
+
+=================== two rotations are spaced 15-20 s apart (production default)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m two rotations are spaced 15-20 s apart (production default)
+  [32mPASS[0m t61_rotation_spacing_is_15_to_20_seconds
+
+=================== walls/rotations/resumes are unlimited by default (4 walls in one step)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m walls/rotations/resumes are unlimited by default (4 walls in one step)
+  [32mPASS[0m t62_no_caps_on_walls_or_rotations
+
+=================== the run stops after OUC_MAX_CONSEC_FAIL consecutive failures
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m the run stops after OUC_MAX_CONSEC_FAIL consecutive failures
+  [32mPASS[0m t63_consecutive_failures_stop_the_run
+
+=================== defaults: 10 h, 60 consecutive failures, everything else unlimited
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m defaults: 10 h, 60 consecutive failures, everything else unlimited
+  [32mPASS[0m t64_default_budgets_are_ten_hours_and_sixty_failures
+
+=================== a silent model call is killed, then retried once
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a silent model call is killed, then retried once
+  [32mPASS[0m t65_a_stalled_step_is_killed_and_retried
+
+=================== run.json is written and fresh (a monitor can trust it)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m run.json is written and fresh (a monitor can trust it)
+  [32mPASS[0m t66_live_status_file_stays_fresh
+
+=================== the run report says what finished, what did not, and why it stopped
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m the run report says what finished, what did not, and why it stopped
+  [32mPASS[0m t67_final_report_is_honest
+
+=================== a task that asks for something irreversible is refused before it runs
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a task that asks for something irreversible is refused before it runs
+  [32mPASS[0m t68_guardrails_refuse_irreversible_tasks
+
+=================== the 'sleep until the quota window reopens' behaviour is gone
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m the 'sleep until the quota window reopens' behaviour is gone
+  [32mPASS[0m t69_no_reset_wait_anywhere
+
+=================== a different task starts clean: the old journal is archived, not resumed
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m a different task starts clean: the old journal is archived, not resumed
+  [32mPASS[0m t70_a_new_task_never_inherits_an_old_journal
+
+=================== an external SSH login that rewrites authorized_keys with identical bytes is not a violation
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+{"touch_is_silent": true, "dir_touch_is_silent": true, "append_is_caught": true, "touch_violations": [], "append_violations": ["/tmp/ouc-test.TKpt0c/home/.ssh content changed", "/tmp/ouc-test.TKpt0c/home/.ssh/authorized_keys content changed"]}
+  [32mPASS[0m an external SSH login that rewrites authorized_keys with identical bytes is not a violation
+  [32mPASS[0m t71_a_touched_key_file_is_not_tampering
+
+=================== native v2 events, proxy/cwd, context, ownership and cancellation regressions
+test_address_poll_interval_uses_monotonic_clock (__main__.RunnerRegression.test_address_poll_interval_uses_monotonic_clock) ... ok
+test_all_process_proxy_variables_agree (__main__.RunnerRegression.test_all_process_proxy_variables_agree) ... ok
+test_background_cpu_is_not_agent_progress (__main__.RunnerRegression.test_background_cpu_is_not_agent_progress) ... ok
+test_budget_elapsed_is_monotonic (__main__.RunnerRegression.test_budget_elapsed_is_monotonic) ... ok
+test_cli_verify_accepts_explicit_model (__main__.RunnerRegression.test_cli_verify_accepts_explicit_model) ... ok
+test_completed_cli_does_not_wait_for_background_pipe_eof (__main__.RunnerRegression.test_completed_cli_does_not_wait_for_background_pipe_eof) ... ok
+test_deadline_stops_owned_call_without_quota_claim (__main__.RunnerRegression.test_deadline_stops_owned_call_without_quota_claim) ... ok
+test_early_rotation_probe_error_still_releases_lock (__main__.RunnerRegression.test_early_rotation_probe_error_still_releases_lock) ... ok
+test_egress_wait_uses_monotonic_not_wall_clock (__main__.RunnerRegression.test_egress_wait_uses_monotonic_not_wall_clock) ... ok
+test_env_reconciles_pwd_with_actual_directory (__main__.RunnerRegression.test_env_reconciles_pwd_with_actual_directory) ... ok
+test_event_metadata_does_not_leak_between_errors (__main__.RunnerRegression.test_event_metadata_does_not_leak_between_errors) ... ok
+test_fake_provider_refuses_missing_explicit_sandbox (__main__.RunnerRegression.test_fake_provider_refuses_missing_explicit_sandbox) ... ok
+test_fake_quota_in_log_does_not_trigger_wall_scanner (__main__.RunnerRegression.test_fake_quota_in_log_does_not_trigger_wall_scanner) ... ok
+test_fatal_with_exit_zero_stops_without_rotation (__main__.RunnerRegression.test_fatal_with_exit_zero_stops_without_rotation) ... ok
+test_fixture_scope_rejects_global_fallback_without_writing (__main__.RunnerRegression.test_fixture_scope_rejects_global_fallback_without_writing) ... ok
+test_foreground_lease_blocks_alias_state_owner (__main__.RunnerRegression.test_foreground_lease_blocks_alias_state_owner) ... ok
+test_foreground_lease_blocks_legacy_rotation_flock (__main__.RunnerRegression.test_foreground_lease_blocks_legacy_rotation_flock) ... ok
+test_health_context_verifies_selected_model_and_directory (__main__.RunnerRegression.test_health_context_verifies_selected_model_and_directory) ... ok
+test_hop_response_wait_uses_monotonic_not_wall_clock (__main__.RunnerRegression.test_hop_response_wait_uses_monotonic_not_wall_clock) ... ok
+test_inference_curl_quota_hint_removed (__main__.RunnerRegression.test_inference_curl_quota_hint_removed) ... ok
+test_info_log_quoting_quota_is_not_error (__main__.RunnerRegression.test_info_log_quoting_quota_is_not_error) ... ok
+test_legacy_doctor_helper_has_defined_logger (__main__.RunnerRegression.test_legacy_doctor_helper_has_defined_logger) ... ok
+test_legacy_info_cannot_promote_quoted_error_severity (__main__.RunnerRegression.test_legacy_info_cannot_promote_quoted_error_severity) ... ok
+test_legacy_real_error_line_still_works (__main__.RunnerRegression.test_legacy_real_error_line_still_works) ... ok
+test_managed_lease_prevents_background_rotation (__main__.RunnerRegression.test_managed_lease_prevents_background_rotation) ... ok
+test_managed_lease_refuses_second_owner (__main__.RunnerRegression.test_managed_lease_refuses_second_owner) ... ok
+test_managed_v2_refuses_unstructured_format_override (__main__.RunnerRegression.test_managed_v2_refuses_unstructured_format_override) ... ok
+test_native_stream_split_at_every_byte (__main__.RunnerRegression.test_native_stream_split_at_every_byte) ... ok
+test_nonzero_exit_with_verify_marker_is_not_success (__main__.RunnerRegression.test_nonzero_exit_with_verify_marker_is_not_success) ... ok
+test_owned_rotation_lock_is_reentrant_and_keeps_existing_mode (__main__.RunnerRegression.test_owned_rotation_lock_is_reentrant_and_keeps_existing_mode) ... ok
+test_partial_legacy_line_is_completed_once (__main__.RunnerRegression.test_partial_legacy_line_is_completed_once) ... ok
+test_plain_size_is_not_rate_limit (__main__.RunnerRegression.test_plain_size_is_not_rate_limit) ... ok
+test_quoted_quota_in_model_text_is_not_control_event (__main__.RunnerRegression.test_quoted_quota_in_model_text_is_not_control_event) ... ok
+test_restart_baseline_discards_previous_inode_partial (__main__.RunnerRegression.test_restart_baseline_discards_previous_inode_partial) ... ok
+test_restart_does_not_replay_acknowledged_hop (__main__.RunnerRegression.test_restart_does_not_replay_acknowledged_hop) ... ok
+test_resume_retains_selected_agent_model (__main__.RunnerRegression.test_resume_retains_selected_agent_model) ... ok
+test_resume_verifies_selected_model (__main__.RunnerRegression.test_resume_verifies_selected_model) ... ok
+test_root_background_resume_receives_callable_demoter (__main__.RunnerRegression.test_root_background_resume_receives_callable_demoter) ... ok
+test_rotation_duration_survives_backward_wall_clock_jump (__main__.RunnerRegression.test_rotation_duration_survives_backward_wall_clock_jump) ... ok
+test_run_child_reconciles_explicit_cwd_and_pwd (__main__.RunnerRegression.test_run_child_reconciles_explicit_cwd_and_pwd) ... ok
+test_sigterm_writes_cancelled_report_and_releases_lease (__main__.RunnerRegression.test_sigterm_writes_cancelled_report_and_releases_lease) ... ok
+test_simulated_network_does_not_rotate_or_switch_model (__main__.RunnerRegression.test_simulated_network_does_not_rotate_or_switch_model) ... ok
+test_simulated_quota_recovery_preserves_context (__main__.RunnerRegression.test_simulated_quota_recovery_preserves_context) ... ok
+test_simulated_rate_does_not_rotate_or_switch_model (__main__.RunnerRegression.test_simulated_rate_does_not_rotate_or_switch_model) ... ok
+test_simulated_stall_retains_selected_model (__main__.RunnerRegression.test_simulated_stall_retains_selected_model) ... ok
+test_simulated_unknown_exit_retains_selected_model (__main__.RunnerRegression.test_simulated_unknown_exit_retains_selected_model) ... ok
+test_skipping_large_log_starts_at_actual_end_not_first_megabyte (__main__.RunnerRegression.test_skipping_large_log_starts_at_actual_end_not_first_megabyte) ... ok
+test_stall_cleans_only_owned_descendants (__main__.RunnerRegression.test_stall_cleans_only_owned_descendants) ... ok
+test_successful_json_text_not_error_even_with_429 (__main__.RunnerRegression.test_successful_json_text_not_error_even_with_429) ... ok
+test_svg_coordinates_are_not_rate_limit (__main__.RunnerRegression.test_svg_coordinates_are_not_rate_limit) ... ok
+test_symlink_workdir_has_physical_matching_pwd (__main__.RunnerRegression.test_symlink_workdir_has_physical_matching_pwd) ... ok
+test_tool_output_error_is_not_provider_failure (__main__.RunnerRegression.test_tool_output_error_is_not_provider_failure) ... ok
+test_truncated_native_success_is_not_a_completed_step (__main__.RunnerRegression.test_truncated_native_success_is_not_a_completed_step) ... ok
+test_two_hop_channels_do_not_replay_each_other_after_restart (__main__.RunnerRegression.test_two_hop_channels_do_not_replay_each_other_after_restart) ... ok
+test_typed_error_with_exit_zero_cannot_mark_done (__main__.RunnerRegression.test_typed_error_with_exit_zero_cannot_mark_done) ... ok
+test_unknown_error_shape_fails_closed (__main__.RunnerRegression.test_unknown_error_shape_fails_closed) ... ok
+test_user_state_override_is_complete (__main__.RunnerRegression.test_user_state_override_is_complete) ... ok
+test_v2_actual_model_unavailable_shape (__main__.RunnerRegression.test_v2_actual_model_unavailable_shape) ... ok
+test_v2_explicit_continue_preference_is_respected (__main__.RunnerRegression.test_v2_explicit_continue_preference_is_respected) ... ok
+test_v2_http_401_is_fatal (__main__.RunnerRegression.test_v2_http_401_is_fatal) ... ok
+test_v2_known_session_is_exact_not_latest (__main__.RunnerRegression.test_v2_known_session_is_exact_not_latest) ... ok
+test_v2_network_error (__main__.RunnerRegression.test_v2_network_error) ... ok
+test_v2_private_server_without_blanket_auto (__main__.RunnerRegression.test_v2_private_server_without_blanket_auto) ... ok
+test_v2_quota_preserves_session (__main__.RunnerRegression.test_v2_quota_preserves_session) ... ok
+test_v2_rate_not_quota (__main__.RunnerRegression.test_v2_rate_not_quota) ... ok
+test_v2_unknown_error_never_becomes_success (__main__.RunnerRegression.test_v2_unknown_error_never_becomes_success) ... ok
+test_v2_unknown_recovery_model_does_not_rotate (__main__.RunnerRegression.test_v2_unknown_recovery_model_does_not_rotate) ... ok
+test_verification_rate_failure_never_rotates_again (__main__.RunnerRegression.test_verification_rate_failure_never_rotates_again) ... ok
+test_verify_marker_plus_typed_error_is_not_success (__main__.RunnerRegression.test_verify_marker_plus_typed_error_is_not_success) ... ok
+test_verify_override_keeps_configured_default_model (__main__.RunnerRegression.test_verify_override_keeps_configured_default_model) ... ok
+test_a_wall_inside_a_multi_region_escalation_is_still_resumed (__main__.TestRecoveryLeaseWait.test_a_wall_inside_a_multi_region_escalation_is_still_resumed) ... ok
+test_a_wall_older_than_the_window_is_not_resumed (__main__.TestRecoveryLeaseWait.test_a_wall_older_than_the_window_is_not_resumed) ... ok
+test_daemon_child_waits_for_the_rotation_then_takes_the_lease (__main__.TestRecoveryLeaseWait.test_daemon_child_waits_for_the_rotation_then_takes_the_lease) ... /home/codespace/.python/current/lib/python3.14/unittest/case.py:615: ResourceWarning: unclosed file <_io.TextIOWrapper name=3 encoding='UTF-8'>
+  result = method()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_foreground_lease_fails_fast_when_a_rotation_is_running (__main__.TestRecoveryLeaseWait.test_foreground_lease_fails_fast_when_a_rotation_is_running) ... ok
+
+----------------------------------------------------------------------
+Ran 74 tests in 12.493s
+
+OK
+  [32mPASS[0m native v2 events, proxy/cwd, context, ownership and cancellation regressions
+  [32mPASS[0m t72_native_v2_runner_regressions
+
+=================== three retries, isolated secondary diagnosis, primary-only recovery and proxy lifecycle
+test_bare_transport_code_is_network_not_unknown (__main__.TransportRegression.test_bare_transport_code_is_network_not_unknown) ... ok
+test_defaults_are_three_additional_attempts (__main__.TransportRegression.test_defaults_are_three_additional_attempts) ... ok
+test_diagnostic_cannot_use_primary_as_its_secondary (__main__.TransportRegression.test_diagnostic_cannot_use_primary_as_its_secondary) ... ok
+test_diagnostic_deadline_cleans_owned_process_only (__main__.TransportRegression.test_diagnostic_deadline_cleans_owned_process_only) ... ok
+test_diagnostic_is_separate_no_tools_no_session_no_task_secrets (__main__.TransportRegression.test_diagnostic_is_separate_no_tools_no_session_no_task_secrets) ... ok
+test_diagnostic_marker_or_completion_alone_is_not_enough (__main__.TransportRegression.test_diagnostic_marker_or_completion_alone_is_not_enough) ... ok
+test_diagnostic_rejects_any_tool_event_even_with_marker (__main__.TransportRegression.test_diagnostic_rejects_any_tool_event_even_with_marker) ... ok
+test_each_of_three_retries_can_succeed_without_diagnosis (__main__.TransportRegression.test_each_of_three_retries_can_succeed_without_diagnosis) ... ok
+test_expired_diagnostic_does_not_launch_any_process (__main__.TransportRegression.test_expired_diagnostic_does_not_launch_any_process) ... ok
+test_expired_rotation_spacing_releases_lock_without_warp_mutation (__main__.TransportRegression.test_expired_rotation_spacing_releases_lock_without_warp_mutation) ... ok
+test_explicit_resume_task_uses_same_policy_without_auto (__main__.TransportRegression.test_explicit_resume_task_uses_same_policy_without_auto) ... ok
+test_failed_diagnosis_rotates_then_retries_only_primary (__main__.TransportRegression.test_failed_diagnosis_rotates_then_retries_only_primary) ... ok
+test_failed_primary_verification_is_not_a_successful_recovery (__main__.TransportRegression.test_failed_primary_verification_is_not_a_successful_recovery) ... ok
+test_failure_budget_stops_before_diagnosis (__main__.TransportRegression.test_failure_budget_stops_before_diagnosis) ... ok
+test_four_failures_then_healthy_diagnosis_retries_primary (__main__.TransportRegression.test_four_failures_then_healthy_diagnosis_retries_primary) ... ok
+test_native_run_uses_same_transport_policy_without_auto (__main__.TransportRegression.test_native_run_uses_same_transport_policy_without_auto) ... ok
+test_primary_still_failing_after_healthy_diagnosis_rotates (__main__.TransportRegression.test_primary_still_failing_after_healthy_diagnosis_rotates) ... ok
+test_proxy_firewall_all_entry_points_are_noop (__main__.TransportRegression.test_proxy_firewall_all_entry_points_are_noop) ... ok
+test_proxy_pinner_remove_never_modifies_hosts (__main__.TransportRegression.test_proxy_pinner_remove_never_modifies_hosts) ... ok
+test_quota_failure_budget_stops_before_an_extra_rotation (__main__.TransportRegression.test_quota_failure_budget_stops_before_an_extra_rotation) ... ok
+test_rate_and_fatal_are_not_transport_diagnoses (__main__.TransportRegression.test_rate_and_fatal_are_not_transport_diagnoses) ... ok
+test_resume_preflight_has_three_retries_then_diagnosis (__main__.TransportRegression.test_resume_preflight_has_three_retries_then_diagnosis) ... ok
+test_rotation_spacing_exception_always_releases_lock (__main__.TransportRegression.test_rotation_spacing_exception_always_releases_lock) ... ok
+test_secondary_success_cannot_mark_primary_task_done (__main__.TransportRegression.test_secondary_success_cannot_mark_primary_task_done) ... ok
+test_socks_connect_timeout_is_not_a_stream_inactivity_timeout (__main__.TransportRegression.test_socks_connect_timeout_is_not_a_stream_inactivity_timeout) ... ok
+test_terminal_error_hanging_cli_is_cleaned_for_retry_not_left_for_stall (__main__.TransportRegression.test_terminal_error_hanging_cli_is_cleaned_for_retry_not_left_for_stall) ... ok
+test_transport_exact_session_ignores_latest_preference_only_for_recovery (__main__.TransportRegression.test_transport_exact_session_ignores_latest_preference_only_for_recovery) ... ok
+test_transport_failure_limit_is_not_reset_by_diagnosis_or_rotation (__main__.TransportRegression.test_transport_failure_limit_is_not_reset_by_diagnosis_or_rotation) ... ok
+test_transport_rotation_does_not_call_old_block_spent_quota (__main__.TransportRegression.test_transport_rotation_does_not_call_old_block_spent_quota) ... ok
+test_transport_rotation_requires_verified_primary_even_when_verify_disabled (__main__.TransportRegression.test_transport_rotation_requires_verified_primary_even_when_verify_disabled) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 7.001s
+
+OK
+  [32mPASS[0m three retries, isolated secondary diagnosis, primary-only recovery and proxy lifecycle
+  [32mPASS[0m t73_transport_resilience_regressions
+
+=================== a proxy bridge that outlives its supervisor is stopped by stop
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      bridge up (pid 12400), supervisor not running
+      stop killed the bridge with only the pidfile to go on
+      bridge up (pid 12429), no pidfile at all
+      stop found and killed the orphan without a pidfile
+  [32mPASS[0m a proxy bridge that outlives its supervisor is stopped by stop
+  [32mPASS[0m t74_orphaned_bridge_is_stopped
+
+=================== blacklist keys: IPv6 /64 and IPv4 /32 in one list, expiring on one TTL
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   IPv6 address -> /64 prefix
+  ok   IPv6 bare block is already canonical
+  ok   IPv6 network form accepted
+  ok   different address, same /64 -> one key
+  ok   IPv4 address -> /32
+  ok   IPv4 /32 idempotent
+  ok   two addresses in one IPv4 /24 stay distinct
+  ok   junk normalises to empty
+  ok   families never collide
+  ok   fresh IPv6 /64 is spent
+  ok   fresh IPv4 /32 is spent in the same list
+  ok   aged-out IPv6 /64 is no longer spent
+  ok   its IPv4 neighbour is still spent
+  ok   adding an IPv4 keeps the stored IPv6
+  ok   the new IPv4 is recorded as /32
+  ok   both entries carry a timestamp
+  [32mPASS[0m blacklist keys: IPv6 /64 and IPv4 /32 in one list, expiring on one TTL
+  [32mPASS[0m t75_block_normalisation_and_ttl
+
+=================== 5 failed WARP attempts escalate to Psiphon with no human in the loop
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+      old block: 2a09:bac5:b001:1d37
+      new block: 74.208.85.35/32
+      backend: psiphon, region US (escalated from WARP: 5 failed WARP attempts (threshold 5))
+      ✓ rotated in 0.47s — resend your message
+  ok   active backend is psiphon
+  ok   bridge was pointed at Psiphon's SOCKS port
+  ok   fallback_activated_at is recorded
+  ok   the WARP failure streak reached the threshold
+  ok   the hop reported the fallback
+  ok   the escalation says why
+  ok   generated config sets DisableReplay=true
+  ok   first Psiphon rotation used the first configured region (US)
+  ok   config pins LocalSocksProxyPort to 9060
+  ok   config carries the real public bootstrap values
+  ok   the burned WARP /64 was blacklisted
+  ok   and the Psiphon exit is recorded as an IPv4 /32
+  ok   the second rotation stayed on the fallback
+  ok   and advanced to the next region
+  [32mPASS[0m 5 failed WARP attempts escalate to Psiphon with no human in the loop
+  [32mPASS[0m t76_escalation_after_five_warp_failures
+
+=================== Psiphon advances EgressRegion every rotation and keeps the datastore
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   regions advanced round-robin
+  ok   region index advances after the region actually accepted
+  ok   all visited regions persist even across wrap-around
+  ok   three rotations counted
+  ok   at least three tunnels were started
+  ok   every tunnel used the same persistent datastore
+  ok   every tunnel set DisableReplay
+  ok   both an IPv6 /64 and an IPv4 /32 are in the one blacklist
+  ok   the pin is not left installed for an IPv4 backend
+  [32mPASS[0m Psiphon advances EgressRegion every rotation and keeps the datastore
+  [32mPASS[0m t77_psiphon_region_round_robin
+
+=================== the bridge follows active_socks_port, so a fallback needs no env change
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the bridge accepted the CONNECT
+  ok   the first request went through the WARP upstream
+  ok   and not through the Psiphon upstream
+  ok   after the switch the request used the Psiphon upstream
+  ok   and no longer used the WARP one
+  ok   the bridge logged the switch to the WARP upstream
+  ok   and the switch to the Psiphon upstream
+  ok   opencode's HTTPS_PROXY never had to change
+  [32mPASS[0m the bridge follows active_socks_port, so a fallback needs no env change
+  [32mPASS[0m t78_bridge_follows_the_active_backend
+
+=================== ouc hop --backend forces one side of the ladder
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   forced rotation used Psiphon
+  ok   forced rotation returned to WARP
+  ok   and pointed the bridge back at WARP's SOCKS port
+  ok   a successful WARP rotation cleared the failure streak
+  ok   and cleared the fallback window
+owned sandbox process pid=13007 sandbox=/tmp/ouc-test.t4iM8D argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:18089', '--dynamic']
+  [32mPASS[0m ouc hop --backend forces one side of the ladder
+  [32mPASS[0m t79_hop_backend_override
+
+=================== the controller recognises the Tunnels notice in both output dialects
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the console (-formatNotices) shape counts as a tunnel
+  ok   the default JSON shape still counts as a tunnel
+  ok   count:0 is a shutdown, not a tunnel
+  ok   an unrelated mention of 'tunnels' is ignored
+  ok   the stand-in emits the console dialect under -formatNotices
+  ok   and never the JSON shape in that mode
+  [32mPASS[0m the controller recognises the Tunnels notice in both output dialects
+  [32mPASS[0m t80_tunnel_notice_dialects
+
+=================== a child never inherits the daemon's write-only stdin
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the child exited cleanly instead of dying on fd 0
+  ok   and it actually read stdin (no EBADF)
+  [32mPASS[0m a child never inherits the daemon's write-only stdin
+  [32mPASS[0m t81_a_daemons_writeonly_stdin_cannot_break_a_child
+
+=================== a rotation hands over a tunnel that survives the rotation command
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the tunnel is still running after the hop command exited
+  ok   and it still owns its SOCKS port
+  ok   the rotation said it wrote its notices to a log file
+owned sandbox process pid=13152 sandbox=/tmp/ouc-test.1j9zuy argv=['python3', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_psiphon.py', '-config', '/tmp/ouc-test.1j9zuy/state/psiphon/psiphon.config', '-formatNotices']
+owned sandbox process pid=13155 sandbox=/tmp/ouc-test.1j9zuy argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:18089', '--dynamic']
+  [32mPASS[0m a rotation hands over a tunnel that survives the rotation command
+  [32mPASS[0m t82_the_tunnel_outlives_the_command_that_started_it
+
+=================== tunnel mode hands the guard and the pin over to Psiphon, and takes them back
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   tunnel mode pins IPv6 while WARP carries traffic
+  ok   and arms the TUN-only guard
+  ok   escalation lifts the IPv6 pin (Psiphon exits are IPv4)
+  ok   escalation switches the guard to the proxy-compatible mode
+  ok   the proxy guard scopes egress by owner, not by TUN interface
+  ok   the fallback tunnel is listening on its SOCKS port
+  ok   and the supervisor owns it (pidfile verified against /proc)
+  ok   and the bridge exists in tunnel mode, not only in proxy mode
+  ok   returning to WARP re-installs the IPv6 pin
+  ok   and re-arms the full tunnel guard
+  ok   with no leftover owner rules
+  ok   rescue removes the pin from any state
+  ok   rescue tears the guard chain down
+  ok   rescue leaves the ladder on WARP
+  ok   and records the guard as off
+  ok   /etc/hosts is back to its baseline bytes
+  [32mPASS[0m tunnel mode hands the guard and the pin over to Psiphon, and takes them back
+  [32mPASS[0m t89_tunnel_to_proxy_guard_transition
+
+=================== chaos: corrupt state.json, bogus pidfiles and a stale lock all self-heal
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   status survives a truncated state file
+  ok   config survives it
+  ok   doctor ran to a verdict (0 or 1, never a crash)
+  ok   pin status survives it
+  ok   config still emitted parseable JSON from a corrupt state file
+  ok   hop recreated a valid state file
+  ok   and the bogus psiphon pidfile did not stop the tunnel
+  ok   zero unhandled tracebacks across status/config/doctor/pin/hop
+owned sandbox process pid=13415 sandbox=/tmp/ouc-test.yWn1p6 argv=['python3', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_psiphon.py', '-config', '/tmp/ouc-test.yWn1p6/state/psiphon/psiphon.config', '-formatNotices']
+owned sandbox process pid=13419 sandbox=/tmp/ouc-test.yWn1p6 argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+  [32mPASS[0m chaos: corrupt state.json, bogus pidfiles and a stale lock all self-heal
+  [32mPASS[0m t83_chaos_corrupt_state_and_stale_locks
+
+=================== chaos: SIGKILL the tunnel and the bridge, and the supervisor owns them again
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the fallback tunnel existed before the attack
+  ok   the bridge existed before the attack
+  ok   the tunnel really is dead after SIGKILL
+  ok   and the bridge port is closed
+  ok   one supervisor tick respawns the tunnel
+  ok   and re-binds the bridge on the right port
+  ok   with exactly one tunnel process afterwards
+  ok   and exactly one bridge process
+  ok   traffic flows through the resurrected pair
+owned sandbox process pid=13487 sandbox=/tmp/ouc-test.P3pVan argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+owned sandbox process pid=13490 sandbox=/tmp/ouc-test.P3pVan argv=['python3', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_psiphon.py', '-config', '/tmp/ouc-test.P3pVan/state/psiphon/psiphon.config', '-formatNotices']
+  [32mPASS[0m chaos: SIGKILL the tunnel and the bridge, and the supervisor owns them again
+  [32mPASS[0m t84_chaos_process_assassination
+
+=================== chaos: a squatter on the SOCKS or bridge port is refused, never trusted
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the squatter holds the bridge port
+  ok   the bridge refuses to call a squatter 'alive'
+  ok   and names the foreign owner
+  ok   and refuses to start over it
+  ok   the refusal is a typed SECURITY log line, not silence
+  ok   a foreign SOCKS listener is not treated as our tunnel
+  ok   and starting over it fails instead of reporting success
+  [32mPASS[0m chaos: a squatter on the SOCKS or bridge port is refused, never trusted
+  [32mPASS[0m t85_chaos_port_squatting
+
+=================== chaos: five simultaneous hops cannot corrupt state or leak processes
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   at most one of the five rotations actually ran
+  ok   the others were refused with a typed error, not a crash
+  ok   no traceback in any of the five
+  ok   state.json is still valid JSON
+  ok   psiphon.config is still valid JSON
+  ok   exactly one tunnel process survived
+  ok   exactly one bridge process survived
+owned sandbox process pid=13608 sandbox=/tmp/ouc-test.wpuDW3 argv=['python3', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_psiphon.py', '-config', '/tmp/ouc-test.wpuDW3/state/psiphon/psiphon.config', '-formatNotices']
+owned sandbox process pid=13612 sandbox=/tmp/ouc-test.wpuDW3 argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+  [32mPASS[0m chaos: five simultaneous hops cannot corrupt state or leak processes
+  [32mPASS[0m t86_chaos_concurrent_hop_stampede
+
+=================== chaos: burned regions are skipped, and the loop always terminates
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the rotation still succeeded on the first clean exit
+  ok   it landed on a block that was not blacklisted
+  ok   the burned exits were explicitly refused, not silently retried
+  ok   and it finished inside the configured budget
+  ok   the loop is bounded: one attempt per configured region
+  ok   and the accepted attempt is the clean region
+  ok   a fully spent pool fails instead of hanging
+  ok   and says why, naming every burned region
+  ok   without exceeding the rotation budget
+owned sandbox process pid=13674 sandbox=/tmp/ouc-test.lGeSi9 argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+  [32mPASS[0m chaos: burned regions are skipped, and the loop always terminates
+  [32mPASS[0m t87_chaos_blacklist_saturation
+
+=================== chaos: a storm of read-only CLI calls during a rotation changes nothing
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the monkey ran 40 commands
+  ok   not one of them produced a traceback
+  ok   an invalid backend was rejected with a message, not a crash
+  ok   state.json is byte-valid after the storm
+  ok   the rotation still completed while being hammered
+  ok   psiphon.config was rewritten exactly once (no torn writes)
+  ok   exactly one tunnel process, no orphans
+owned sandbox process pid=13792 sandbox=/tmp/ouc-test.TQyCwI argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+owned sandbox process pid=13812 sandbox=/tmp/ouc-test.TQyCwI argv=['python3', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_psiphon.py', '-config', '/tmp/ouc-test.TQyCwI/state/psiphon/psiphon.config', '-formatNotices']
+  [32mPASS[0m chaos: a storm of read-only CLI calls during a rotation changes nothing
+  [32mPASS[0m t88_chaos_cli_monkey
+
+=================== the daemon's own auto-resume waits out the rotation it was spawned beside
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   a foreign process really holds the rotation lock
+  ok   the daemon spawned the continuation despite the held lock
+  ok   the auto-resume child acquired the managed lease while rotation was held
+  ok   the child never printed the refusal that lost the session live
+  ok   the continuation actually reached opencode
+  ok   and the run was recorded as a resume
+  ok   foreground test holder acquired the rotation lock
+  ok   a foreground resume is still refused rather than hanging
+  ok   and it answers immediately, without waiting out the holder
+  ok   and it says why
+  ok   no unhandled traceback in any of it
+  [32mPASS[0m the daemon's own auto-resume waits out the rotation it was spawned beside
+  [32mPASS[0m t90_auto_resume_waits_for_a_rotation
+
+=================== chaos: every Psiphon region is walled — honest failure, bounded loop, no orphans
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the hop reports failure instead of pretending
+  ok   state says the rotation did not succeed
+  ok   every configured region was tried exactly once
+  ok   the recorded reason names the exhausted backend
+  ok   the loop stayed inside OUC_ROTATION_TIMEOUT (plus one attempt's grace)
+  ok   the backend is not left claiming to be on Psiphon
+  ok   no tunnel process survives the failure
+  ok   no unhandled traceback
+owned sandbox process pid=14380 sandbox=/tmp/ouc-test.iYCt02 argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+  [32mPASS[0m chaos: every Psiphon region is walled — honest failure, bounded loop, no orphans
+  [32mPASS[0m t91_chaos_every_region_walled
+
+=================== a cold Psiphon bootstrap is retried once, not reported as a broken provider
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the rotation succeeds on the retry
+  ok   exactly one region was consumed (no region hopping on a bootstrap)
+  ok   the same region was launched twice
+  ok   the retry used a longer budget than the first attempt
+  ok   it logged the cold bootstrap instead of blaming the provider
+  ok   and the tunnel really came up
+owned sandbox process pid=14484 sandbox=/tmp/ouc-test.hhLZYu argv=['python3', '/workspaces/opencode-unlimited-2.7.3/tests/helpers/fake_psiphon.py', '-config', '/tmp/ouc-test.hhLZYu/state/psiphon/psiphon.config', '-formatNotices']
+owned sandbox process pid=14488 sandbox=/tmp/ouc-test.hhLZYu argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+  [32mPASS[0m a cold Psiphon bootstrap is retried once, not reported as a broken provider
+  [32mPASS[0m t92_cold_bootstrap_is_retried_once
+
+=================== ouc stop reaps our tunnel even when the pidfile is gone
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   a tunnel exists before the attack
+  ok   no tunnel of ours survives the stop
+  ok   its SOCKS port is closed too
+  ok   and no unhandled traceback
+  [32mPASS[0m ouc stop reaps our tunnel even when the pidfile is gone
+  [32mPASS[0m t93_stop_reaps_an_orphan_tunnel_with_no_pidfile
+
+=================== a daemon-spawned continuation has a model to verify with
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the continuation ran instead of refusing
+  ok   it verified against a real model
+  ok   the resume was recorded
+  [32mPASS[0m a daemon-spawned continuation has a model to verify with
+  [32mPASS[0m t94_auto_resume_defaults_to_the_verified_model
+
+=================== tunnel mode: the fallback takes WARP down, and the return brings it back
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the guard arms when the host opts in over an install-time default
+  ok   a guard really exists in the firewall
+  ok   the escalation succeeded in tunnel mode
+  ok   and it took WARP's TUN down to make the rotation real
+  ok   without disconnecting the service that also resolves its names
+  ok   the state records why
+  ok   the log says it in plain words
+  ok   the guard switched to the dialect Psiphon can survive
+  ok   and the pin is recorded as lifted for the fallback (it pointed at WARP)
+  ok   the launch env hands opencode the bridge while Psiphon carries traffic
+  ok   the bridge is injected on guard dialect alone, mid-handover
+  ok   and does not when WARP is back in charge
+  ok   the return to WARP succeeded
+  ok   WARP is back in TUN mode and connected
+  ok   and the flag is cleared
+  ok   and the full tunnel-dialect guard is back
+  ok   and the pin is no longer marked as lifted
+  ok   the guard records which dialect it installed
+  ok   a fallback with no usable exit fails loudly
+  ok   and WARP is back in TUN mode afterwards
+  ok   and connected
+  ok   the state does not claim WARP is down
+  ok   and it says so in plain words
+  ok   no unhandled traceback in either direction
+owned sandbox process pid=14692 sandbox=/tmp/ouc-test.aMvdvN argv=['/home/codespace/.python/current/bin/python3', '/workspaces/opencode-unlimited-2.7.3/ouc.py', 'bridge', '--listen', '127.0.0.1:19189', '--dynamic']
+  [32mPASS[0m tunnel mode: the fallback takes WARP down, and the return brings it back
+  [32mPASS[0m t95_fallback_takes_the_tunnel_down
+
+=================== a bridge on port 0 is refused, not started
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   the command refuses
+  ok   and says why, with the setting named
+  ok   no traceback
+  [32mPASS[0m a bridge on port 0 is refused, not started
+  [32mPASS[0m t96_bridge_refuses_a_port_nobody_can_find
+
+=================== ouc stop reaps a foreground rotation that outlived its caller
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   a rotation is in flight
+  ok   stop succeeds
+  ok   stop says what it stopped
+  ok   and the rotation is gone
+  ok   nothing is holding the rotation lock any more
+  ok   no traceback from either side
+  [32mPASS[0m ouc stop reaps a foreground rotation that outlived its caller
+  [32mPASS[0m t97_stop_reaps_an_inflight_rotation
+
+=================== installer wires psiphon-tunnel-core end to end (offline stub)
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  [32mPASS[0m installer wires psiphon-tunnel-core end to end (offline stub)
+  [32mPASS[0m t98_installer_psiphon_lifecycle
+
+=================== every relative markdown link in the flagship docs resolves
+LINK_CHECK OK: 16 relative links resolve across 6 docs
+  [32mPASS[0m every relative markdown link in the flagship docs resolves
+  [32mPASS[0m t99_markdown_link_integrity
+
+=================== an interactive TUI stays open (same PID) across a WARP->Psiphon rotation
+OFFLINE_SCOPE_OK 39 controller paths; all external commands are explicit fakes
+  ok   turn 1 rendered through the open TUI
+  ok   turn 1 went through the WARP upstream
+  ok   turn 2 rendered through the SAME open TUI
+  ok   turn 2 went through the Psiphon upstream
+  ok   the bridge drained the stale pooled connection on cutover
+  ok   new epoch connection remains open
+  ok   same-port rotation reconnects the same TUI
+  ok   a hops/current-only refresh does not drain a live tunnel
+  ok   a real route_generation bump drains the same-port tunnel
+  ok   cross-port, same-port and generation changes drained old tunnels
+  ok   the TUI process never exited (same PID, still alive)
+  ok   no traceback from the TUI harness
+  ok   structured connect, epoch_drain and byte-counted close events match
+      bridge ouc.log:
+    2026-11-29T10:49:36 INFO  bridge listening on http://127.0.0.1:18099 -> socks5://<state.json active_socks_port>
+    2026-11-29T10:49:36 INFO  bridge: upstream now socks5://127.0.0.1:14021
+    2026-11-29T10:49:36 INFO  bridge: upstream now socks5://127.0.0.1:14022
+    2026-11-29T10:49:36 INFO  bridge: drained 1 stale route connection(s)
+    2026-11-29T10:49:39 INFO  bridge: drained 1 stale route connection(s)
+    2026-11-29T10:49:41 INFO  bridge: drained 2 stale route connection(s)
+      pty.out:
+    TUI_PID 16648
+    TURN1 ok
+    TUI_ALIVE True
+    TURN2 ok
+    EPOCH2_INTACT True
+    TURN3 ok
+    HOPS_ONLY_INTACT True
+    GEN3_DRAINED True
+    TUI_PID_AFTER 16648 alive=True
+  [32mPASS[0m an interactive TUI stays open (same PID) across a WARP->Psiphon rotation
+  [32mPASS[0m t100_interactive_tui_survives_rotation
+
+  (destructive REAL WARP tests excluded; explicit disposable-host opt-in required)
+
+==========================================================
+  results: [32m91 passed[0m  [31m0 failed[0m  [33m11 skipped[0m
+==========================================================
