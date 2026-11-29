@@ -393,7 +393,7 @@ The first 45 minutes (17:25–18:09) produced **34/91 (37.4%)** successes. The n
 
 **What failed.**
 
-1. **Concurrent `429`s fail fast.** `rotateEgress()` returns `false` during its 30 s cooldown (`if (now - lastRotationAt < 30000) return false`). Requests that arrive in that window get an immediate `429`; Pi retries four times, then exits `0` with an empty session. 113 of the 178 failures happened while a rotation did occur; the other 65 happened with no rotation at all (cooldown or tunnel outage).
+1. **Concurrent `429`s fail fast.** `rotateEgress()` returns `false` during its 30 s cooldown (`if (now - lastRotationAt < 30000) return false`). Requests that arrive in that window get an immediate `429`; Pi retries four times, then exits `0` with an empty session. 113 of the 178 failures happened while a rotation did occur; the other 65 happened with no rotation at all (cooldown or tunnel outage). The harness amplified this: because Pi exited `0`, the worker loop started the next task immediately instead of waiting out the 45 s cooldown. A client that treats zero-token sessions as failures and backs off would avoid some of the 65 no-rotation failures, but not the pool exhaustion.
 2. **The Psiphon exit pool exhausts.** The unprivileged supervisor narrows OUC to `OUC_PSIPHON_REGIONS=US,CA` (line 30 of `ouc-supervise-user.py`), while OUC's own default is 11 regions. After ~70 rotations, both regions returned "already exhausted" addresses. `supervisor.log` contains **19** `no working Psiphon exit right now` lines; the tunnel restarted repeatedly, and the local proxy returned `connection refused` during restarts. That is the 18:10–18:49 blackout.
 3. **Pi's exit code is not a success signal.** All 223 attempts exited `rc=0`; 178 produced only error messages and zero tokens. A harness that trusts `rc=0` reports a 100% success rate — a 5× overstatement.
 
@@ -405,6 +405,12 @@ The first 45 minutes (17:25–18:09) produced **34/91 (37.4%)** successes. The n
 * The quota is per source IP and shared with every other OpenCode user on that exit, so it is variable and not controllable from the client.
 
 **Honest reading.** This soak does **not** prove that the default unprivileged Psiphon configuration can sustain two workers for two hours. It proves the opposite: request-level rotation works, but the two-region pool exhausts and the bridge's fail-fast cooldown turns bursts of `429`s into failed sessions. The **20.2%** success rate is the real end-to-end result for this configuration. It is not a regression in the `sing-box` fix; it is the behaviour of a shared, finite free-exit pool under aggressive rotation.
+
+**Limitations.**
+
+* The harness was a **no-backoff stress client**. It treated Pi's `rc=0` as success, so 178 zero-token sessions were followed immediately by the next task instead of a cooldown/retry. The 20.2% figure is therefore a **lower bound** for a well-behaved client, not the best achievable rate.
+* The test used one model (`deepseek-v4.1-flash-free`), two workers, and the unprivileged Psiphon backend only. WARP was unavailable (`warp-cli not found`), so the larger/cleaner WARP pool was not tested.
+* The quota is shared per source IP and depends on other OpenCode traffic; a different time or region may produce different results.
 
 **Recommendations.**
 
