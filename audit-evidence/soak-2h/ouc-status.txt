@@ -1,0 +1,14 @@
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 6592)
+  ✗ warp tunnel: warp-cli not found
+  ✓ egress: 185.222.106.20   block: 185.222.106.20/32
+  · backend: Psiphon (US next)   bridge -> socks5://127.0.0.1:9060   warp fails 0/5
+  ✗ kill-switch: off (disabled by OUC_DISABLE_KILL_SWITCH=1)
+  ✓ rotations: 76   blacklisted blocks: 60
+  ✓ resumes: 0   walls seen: 0
+  ! warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ✓ ipv6 pin: off — the psiphon exit is IPv4, so the pin is lifted for the duration of the fallback
+

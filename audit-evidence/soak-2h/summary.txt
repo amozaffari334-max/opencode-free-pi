@@ -1,0 +1,24 @@
+attempts: 223
+successes: 223
+failures: 0
+true_successes: 45
+true_failures: 178
+success_rate: 0.2018
+rate_limit_attempts: 208
+rotations: 71
+requests_surviving_rotation: 23
+requests_failing_during_rotation: 113
+total_tokens: 2882331
+input_tokens: 582209
+output_tokens: 261082
+cache_read_tokens: 2039040
+tokens_per_success: 64052
+assistant_messages: 1018
+assistant_error_messages: 778
+events_with_assistant_errors: 200
+first_ts: 2026-11-29T17:25:35Z
+last_ts: 2026-11-29T19:25:58Z
+first_rate_limit_ts: 2026-11-29T17:25:42Z
+tokens_before_first_rate_limit: 11309
+
+per-event token sources: {'events_with_session_tokens': 221, 'events_with_stdout_tokens': 2, 'events_without_tokens': 0, 'events_with_tokens': 45, 'zero_token_events': 178}

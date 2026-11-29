@@ -1,0 +1,19 @@
+Sun Nov 29 19:28:08 UTC 2026
+Linux codespaces-3ab1e3 6.8.0-1070-azure #78~22.04.1-Ubuntu SMP Thu Sep 24 18:46:45 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+codespace=unknown
+ouc=2.7.3
+pi=1.7.0
+node=v24.22.2
+--- git ---
+a47f73b Add the 2.7.3 sing-box audit report, exact patch, and Phase 3 logs
+--- models ---
+opencode-free  beam-free                    1.0M     131.1K   yes       no    
+opencode-free  big-pickle                   200K     32K      no        no    
+opencode-free  deepseek-v4.1-flash-free     200K     32K      yes       no    
+opencode-free  flint-40b-free               262.1K   65.5K    yes       no    
+opencode-free  hy4-flash-free               1.0M     65.5K    yes       no    
+opencode-free  iceman-free                  262.1K   131.1K   no        no    
+opencode-free  mimo-v2.6-flash-free         200K     32K      no        no    
+opencode-free  nemotron-3.5-lightning-free  262.1K   262.1K   no        no    
+opencode-free  nemotron-3.5-super-vl-free   1.0M     131.1K   yes       no    
+opencode-free  seaglass-alpha-free          1.0M     131.1K   yes       no    

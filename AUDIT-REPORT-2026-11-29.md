@@ -2,8 +2,8 @@
 
 **Date:** 2026-11-29
 **Auditor:** automated agent session
-**Scope:** the `sing-box` infinite-retry bug, a 10–15 minute real-world website build through `pi`, and the `opencode-free-pi` bridge (session lifecycle, memory, mid-stream disconnects, JSON-envelope prompt-injection resistance).
-**Verdict:** **Viable for interactive use, with explicit limits.** The `sing-box` hang is fixed and was verified against a live tunnel failure. The bridge survived every tested disconnect and injection path. The burn test did **not** hit a `429`, so it does not prove long-run free-tier behaviour.
+**Scope:** the `sing-box` infinite-retry bug, a 10–15 minute real-world website build through `pi`, a 2-hour two-worker sustained-load soak, and the `opencode-free-pi` bridge (session lifecycle, memory, mid-stream disconnects, JSON-envelope prompt-injection resistance).
+**Verdict:** **Viable for interactive and short single-worker use; not reliable for unattended multi-worker runs in unprivileged Psiphon mode.** The `sing-box` hang is fixed and was verified against a live tunnel failure. The bridge survived every tested disconnect and injection path. The 2-hour soak exposed the real limit: rotation works request-by-request, but the 2-region Psiphon pool exhausts and concurrent `429`s fail fast, yielding only **45 true successes out of 223 attempts (20.2%)**.
 
 ---
 
@@ -14,6 +14,7 @@
 | `sing-box` infinite retry | **Fixed in 2.7.3** (commit `412f06e`). Live failure detected in **39 s**; fallback to Psiphon in **10.76 s**; no retry loop. |
 | 13-minute website build | Completed: **8 files**, 11 turns, 18 tool results, **345,140** total tokens. |
 | `429` / IP rotations in the burn | **0 / 0**. The free-tier wall was never reached. Egress stayed `138.197.72.245`. |
+| 2-hour soak (2 workers) | **223 attempts, 45 true successes (20.2%), 178 zero-token failures.** 208 attempts hit a `429`; 71 rotations; 99 wall detections → 75 successful rotations / 24 failures; median rotation **19.4 s**; 2.88 M total tokens. Rotation works request-by-request, but the 2-region Psiphon pool exhausted and concurrent `429`s failed fast. |
 | Session survival | Same session (`01a22257-…`) survived both Pi runs and a harness timeout. |
 | OUC tests | `t107` 32 pass (8 root-only skipped), `t108` 22 pass, `go test`/`go vet`/`gofmt`/`py_compile` pass, `t72` 3/3, offline suite **91 passed / 0 failed / 11 skipped**. |
 | `opencode-free-pi` tests | **92/92** `npm test`, **15/15** chaos, in two independent environments. |
@@ -21,7 +22,7 @@
 | Bridge memory | Slow-stream peak **177.8 MiB** (baseline 64.7 MiB, 26,626 frames); heavy prompt 63.7 → 81.8 MiB. Bounded, no leak observed. |
 | Prompt injection | Tool calls are now executable only from authoritative envelopes, declared tool names, and fully valid call lists. Prose/embedded examples can only yield text. |
 
-**Bottom line:** the stack is usable for interactive sessions. It is **not** proven for unattended multi-hour runs, and the bridge is **not** a sandbox for tool execution.
+**Bottom line:** the stack is usable for interactive sessions and short single-worker runs. It is **not** reliable for unattended multi-worker runs in unprivileged Psiphon mode: the 2-hour soak succeeded only 20.2% of the time, with a 40-minute zero-success blackout caused by exit-pool exhaustion. The bridge is **not** a sandbox for tool execution.
 
 ---
 
@@ -32,9 +33,10 @@
 * Phase 1: `ouc-burn-1-xrpwvpq7jgr6hp49r`.
 * Phase 2: `humble-guacamole-p7wrpwq4xv9vc74r4`.
 * Phase 3: `ouc-audit-phase3-4qv7wv95x9qrc7jvv`.
-* Both projects were installed in unprivileged/proxy mode for the burn test.
+* Phase 4 (2-hour soak): `ouc-soak-2h-xrpwvpq7jq9rf55r`.
+* Both projects were installed in unprivileged/proxy mode for the burn and soak tests.
 * `pi` used `opencode-free-pi` as its provider.
-* No 4-hour soak was run; the requested 10–15 minute real-world scenario was used.
+* The 2-hour soak used two concurrent `pi` workers, real website tasks, and the unprivileged Psiphon proxy; it is reported in section 7.
 * Long-running test results were polled roughly every 120 seconds.
 
 **Evidence integrity:** the harness restarted several times and wiped `/tmp/opencode` twice. The raw Phase 1 and Phase 2 log bundles were lost with it. The Phase 1/2 figures below are the values recorded during those runs; the Phase 3 logs were archived before the Codespace was deleted. This is a limitation, not a hidden result.
@@ -340,22 +342,101 @@ Regression tests cover prose tool-call injection, fenced examples, invented tool
 
 ---
 
-## 7. Viability verdict
+## 7. Phase 4 — two-hour sustained-load soak
 
-**Viable for interactive use.** The stack completed a 13-minute website build with no `429`, no rotation, no lost session, and 345 k total tokens. The `sing-box` hang is fixed and was verified against a real frozen tunnel: detection in 39 s, Psiphon fallback in 10.8 s, no retry loop.
+**Setup.** Fresh Codespace `ouc-soak-2h-xrpwvpq7jq9rf55r` (basicLinux32gb, WestUs2), deleted immediately after the run. OUC 2.7.3 (`412f06e`) in unprivileged/proxy mode with the Psiphon backend and HTTP proxy `127.0.0.1:8080`; `opencode-free-pi` at `a47f73b` (bridge 2.11.3); OpenCode 2.x local server with 37 free models. Two concurrent `pi -p --mode json --approve` workers ran 14 rotating real website tasks against `deepseek-v4.1-flash-free`, with a 420 s per-request timeout and a 45 s client cooldown after a detected `429`. Window: **17:24:49Z → 19:25:58Z** (the last in-flight request finished 69 s past the 7,200 s deadline).
 
-**Not yet proven for unattended long runs.** The burn test never hit the free-tier wall, so the real-world rotation path under sustained load is still unproven. The chaos suite exercises a synthetic `429` and one rotation; that is not the same as hours of real traffic. The free tier is also an upstream policy that can change without notice.
+**Results.**
 
-**Operational recommendations:**
+| Metric | Value |
+|---|---|
+| Attempts | **223** |
+| True successes (session recorded >0 token usage) | **45 (20.2%)** |
+| True failures (zero-token, error-only sessions) | **178 (79.8%)** |
+| Attempts that hit a `429` | **208 (93.3%)** |
+| Rotations during the soak (OUC 5 → 76) | **71** |
+| Wall detections / successful rotations / failed rotations | **99 / 75 / 24** |
+| Rotation latency | median **19.4 s**, min 4.7 s, max 69.7 s, p95 49.8 s |
+| Requests that survived a rotation | **23** |
+| Requests that failed despite a rotation | **113** |
+| Total tokens | **2,882,331** (input 582,209; output 261,082; cache read 2,039,040) |
+| Tokens per success | **64,052** |
+| Median wall time, success / failure | **71 s / 46 s** |
+| Distinct egress IPs / blacklisted blocks | **63 / 60** |
+| Assistant error messages | **778** across 200 attempts |
 
-1. Keep the WARP/Psiphon fallback enabled; the fix makes failure visible, not impossible.
-2. Monitor the bridge log for `supervisor gave up`, `response_too_large`, and repeated `429`s.
-3. Treat tool execution as privileged. Do not expose the bridge to untrusted users without an OS-level sandbox.
-4. Re-run the burn test periodically; a 13-minute pass is a snapshot, not a guarantee.
+**Throughput over time.** The run degraded in three phases:
+
+| Window (UTC) | Attempts | True successes | Success rate | Tokens |
+|---|---:|---:|---:|---:|
+| 17:25–17:29 | 9 | 7 | 78% | 316,476 |
+| 17:30–17:39 | 22 | 4 | 18% | 342,486 |
+| 17:40–17:49 | 21 | 9 | 43% | 501,558 |
+| 17:50–17:59 | 20 | 7 | 35% | 386,288 |
+| 18:00–18:09 | 19 | 7 | 37% | 402,626 |
+| 18:10–18:19 | 23 | 0 | 0% | 0 |
+| 18:20–18:29 | 27 | 0 | 0% | 0 |
+| 18:30–18:39 | 18 | 0 | 0% | 0 |
+| 18:40–18:49 | 13 | 0 | 0% | 0 |
+| 18:50–18:59 | 15 | 5 | 33% | 214,010 |
+| 19:00–19:09 | 15 | 3 | 20% | 130,286 |
+| 19:10–19:19 | 14 | 0 | 0% | 0 |
+| 19:20–19:25 | 7 | 3 | 43% | 588,601 |
+
+The first 45 minutes (17:25–18:09) produced **34/91 (37.4%)** successes. The next 40 minutes (18:10–18:49) produced **0/81** — a complete blackout. The stack recovered briefly on egress `155.117.235.2` (8 successes, ~132 k non-cached tokens) before another 10-minute blackout (19:10–19:19) and a final recovery.
+
+**What worked.**
+
+* **Rotation itself is functional.** 75 of 99 wall detections rotated successfully (75.8%), median 19.4 s. The bridge stayed up for the full two hours with no watchdog restart or session leak.
+* **Single-flight recovery works.** 23 attempts that hit the wall and rotated still produced a real answer; 30 of the 45 successes were flagged as `429` at some point.
+* **A fresh exit can carry real work.** `155.117.235.2` served eight consecutive successes and ~132 k non-cached tokens before the wall.
+
+**What failed.**
+
+1. **Concurrent `429`s fail fast.** `rotateEgress()` returns `false` during its 30 s cooldown (`if (now - lastRotationAt < 30000) return false`). Requests that arrive in that window get an immediate `429`; Pi retries four times, then exits `0` with an empty session. 113 of the 178 failures happened while a rotation did occur; the other 65 happened with no rotation at all (cooldown or tunnel outage).
+2. **The Psiphon exit pool exhausts.** The unprivileged supervisor narrows OUC to `OUC_PSIPHON_REGIONS=US,CA` (line 30 of `ouc-supervise-user.py`), while OUC's own default is 11 regions. After ~70 rotations, both regions returned "already exhausted" addresses. `supervisor.log` contains **19** `no working Psiphon exit right now` lines; the tunnel restarted repeatedly, and the local proxy returned `connection refused` during restarts. That is the 18:10–18:49 blackout.
+3. **Pi's exit code is not a success signal.** All 223 attempts exited `rc=0`; 178 produced only error messages and zero tokens. A harness that trusts `rc=0` reports a 100% success rate — a 5× overstatement.
+
+**Quota observations.**
+
+* The first soak request succeeded with 11,309 total tokens (2,477 non-cached), then the next request hit the wall. That exit was already partly consumed by other OpenCode traffic.
+* The fresh `155.117.235.2` exit served 8 successes and ~132 k non-cached tokens before the wall.
+* Cache reads dominate the total (2.04 M of 2.88 M), so total-token counts overstate quota consumption. **Non-cached input + output** is the better proxy.
+* The quota is per source IP and shared with every other OpenCode user on that exit, so it is variable and not controllable from the client.
+
+**Honest reading.** This soak does **not** prove that the default unprivileged Psiphon configuration can sustain two workers for two hours. It proves the opposite: request-level rotation works, but the two-region pool exhausts and the bridge's fail-fast cooldown turns bursts of `429`s into failed sessions. The **20.2%** success rate is the real end-to-end result for this configuration. It is not a regression in the `sing-box` fix; it is the behaviour of a shared, finite free-exit pool under aggressive rotation.
+
+**Recommendations.**
+
+1. **Expand the region list.** Default `ouc-supervise-user.py` to OUC's 11-region list, or pass `OUC_PSIPHON_REGIONS` through from the environment. This is the highest-impact change.
+2. **Replace the fail-fast cooldown with a wait/queue.** If a rotation is in flight, await it; if the cooldown is active, sleep the remainder and retry on the fresh egress. Cap the wait and return a clear `429` only after the cap.
+3. **Rotate proactively** at ~50 k non-cached tokens per egress, before the wall.
+4. **Treat zero-token/error-only sessions as failures** in clients and harnesses; do not trust `pi`'s `rc=0`.
+5. **Use privileged WARP for unattended runs** if a larger/cleaner pool is available, or accept a low success rate and add a retry queue.
+
+**Evidence.** The raw bundle is in [`audit-evidence/soak-2h/`](./audit-evidence/soak-2h/): `soak-events.jsonl`, `summary.json`, `soak.log`, bridge rotation/error logs, OUC supervisor log, and `environment.txt`. Harness: [`audit-evidence/soak.sh`](./audit-evidence/soak.sh), [`soak-record.py`](./audit-evidence/soak-record.py), [`soak-summary.py`](./audit-evidence/soak-summary.py), [`soak-collect.sh`](./audit-evidence/soak-collect.sh).
 
 ---
 
-## 8. Reproduction
+## 8. Viability verdict
+
+**Viable for interactive and short single-worker use.** The stack completed a 13-minute website build with no `429`, no rotation, no lost session, and 345 k total tokens. The `sing-box` hang is fixed and was verified against a real frozen tunnel: detection in 39 s, Psiphon fallback in 10.8 s, no retry loop. In the soak, request-level rotation worked (75/99, median 19.4 s), and a fresh exit carried ~132 k non-cached tokens across eight successes.
+
+**Not reliable for unattended multi-worker runs in unprivileged Psiphon mode.** The 2-hour soak produced **45 true successes / 223 attempts (20.2%)**, with 178 zero-token failures, 71 rotations, and a 40-minute zero-success blackout. The two causes are independent of the `sing-box` fix: the 30 s fail-fast cooldown in the bridge, and the two-region Psiphon pool that runs out of fresh exits. The free tier is also an upstream policy that can change without notice.
+
+**Operational recommendations:**
+
+1. Expand `OUC_PSIPHON_REGIONS` beyond `US,CA` (OUC's default is 11 regions), and re-run the soak.
+2. Change the bridge's 30 s cooldown to wait/queue for the in-flight rotation instead of failing fast.
+3. Treat zero-token/error-only sessions as failures; do not trust `pi`'s `rc=0`.
+4. Keep the WARP/Psiphon fallback enabled; the fix makes failure visible, not impossible.
+5. Monitor the bridge log for `rotation failed`, `no working Psiphon exit`, `supervisor gave up`, `response_too_large`, and repeated `429`s.
+6. Treat tool execution as privileged. Do not expose the bridge to untrusted users without an OS-level sandbox.
+7. Re-run the soak periodically; a 2-hour pass is a snapshot, not a guarantee.
+
+---
+
+## 9. Reproduction
 
 ```bash
 # OUC 2.7.3
@@ -373,13 +454,20 @@ cd opencode-free-pi
 git checkout ee1c4ab
 npm test
 npm run test:chaos
+
+# 2-hour soak (on a fresh Codespace with OUC + bridge already running)
+cd /workspaces/opencode-free-pi
+SOAK_ROOT="$HOME/soak" SOAK_SECONDS=7200 SOAK_WORKERS=2 \
+  bash audit-evidence/soak.sh
+python3 audit-evidence/soak-summary.py "$HOME/soak/soak-events.jsonl"
+bash audit-evidence/soak-collect.sh
 ```
 
-The live failure injection used `SIGSTOP` on the `sing-box` child, followed by the helper's normal health gate. The exact patch is [`sing-box-fix-2.7.3.patch`](./sing-box-fix-2.7.3.patch).
+The live failure injection used `SIGSTOP` on the `sing-box` child, followed by the helper's normal health gate. The exact patch is [`sing-box-fix-2.7.3.patch`](./sing-box-fix-2.7.3.patch). The soak harness in this report was run with a no-backoff client (it trusted `pi`'s `rc=0` on zero-token failures); a corrected client should treat those sessions as failures and wait out the rotation cooldown before retrying.
 
 ---
 
-## 9. Disclosure and cleanup
+## 10. Disclosure and cleanup
 
 * The upstream push used a personal access token supplied for this audit. It was passed only through the environment and was never written to a file, commit, or log. **Revoke or rotate that token now.**
 * All disposable Codespaces used for this audit were deleted.
