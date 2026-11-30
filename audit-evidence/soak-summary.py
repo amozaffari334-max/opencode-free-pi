@@ -182,7 +182,16 @@ def main():
         "failures": len(events) - successes,
         "pi_exit_zero": pi_exit_zero,
         "pi_nonzero": sum(1 for e in events if e.get("rc") != 0),
+        # rc=0 is not proof of success. Keep the historical zero-token
+        # counter, but also report every rc=0 failure: a partial turn can
+        # spend tokens and still end with a final assistant error.
         "masked_rc0_zero_token": sum(
+            1 for i, e in enumerate(events)
+            if e.get("rc") == 0
+            and not true_success(i, e)
+            and int(per_event[i].get("totalTokens") or 0) == 0
+        ),
+        "rc0_masked_failures": sum(
             1 for i, e in enumerate(events)
             if e.get("rc") == 0 and not true_success(i, e)
         ),

@@ -44,7 +44,8 @@ rotations() {
   ouc status 2>/dev/null | sed -n 's/.*rotations: \([0-9][0-9]*\).*/\1/p' | head -1
 }
 egress() {
-  ouc status 2>/dev/null | sed -n 's/.*egress: \([0-9][0-9.]*\).*/\1/p' | head -1
+  # WARP exits are IPv6; do not restrict this to digits and dots.
+  ouc status 2>/dev/null | sed -n 's/.*egress: \([^ ]*\).*/\1/p' | head -1
 }
 backend_name() {
   ouc status 2>/dev/null | sed -n 's/.*backend: \([^ ]*\).*/\1/p' | head -1
