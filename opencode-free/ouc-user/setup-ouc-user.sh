@@ -23,7 +23,7 @@
 #   OUC_BIN_DIR                scripts and Psiphon (default ~/.local/bin)
 #   OUC_STATE_DIR              runtime state (default ~/.local/state/opencode-unlimited)
 #   OUC_PROXY_HTTP_PORT        local HTTP proxy port (default 8080)
-#   OUC_PSIPHON_REGIONS        ordered regions (default US,CA)
+#   OUC_PSIPHON_REGIONS        ordered regions (default US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE)
 #   OUC_PSIPHON_START_WAIT     per-region tunnel budget (default 45)
 #   OUC_ROTATION_TIMEOUT       whole rotation budget (default 45)
 #   OUC_PSIPHON_BIN_SRC        install this Psiphon binary instead of downloading

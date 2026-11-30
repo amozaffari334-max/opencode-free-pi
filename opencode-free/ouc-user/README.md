@@ -131,7 +131,7 @@ exist on this host.
 | `OUC_PROXY_HTTP_PORT` | `8080` | local HTTP proxy |
 | `OUC_PROXY_SOCKS_PORT` | `40000` | WARP SOCKS port (unused when pinned) |
 | `OUC_PSIPHON_SOCKS_PORT` | `9060` | Psiphon SOCKS port |
-| `OUC_PSIPHON_REGIONS` | `US,CA` | ordered Psiphon regions |
+| `OUC_PSIPHON_REGIONS` | `US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE` | ordered Psiphon regions |
 | `OUC_PSIPHON_START_WAIT` | `45` | per-region tunnel budget |
 | `OUC_ROTATION_TIMEOUT` | `45` | whole rotation budget |
 | `OUC_PSIPHON_BIN_SRC` | unset | install this binary instead of downloading |

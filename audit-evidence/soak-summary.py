@@ -166,10 +166,26 @@ def main():
     def sum_field(key):
         return sum(int(usage.get(key) or 0) for usage in per_event)
 
+    def true_success(index, event):
+        recorded = event.get("true_success")
+        if recorded is not None:
+            return bool(recorded)
+        # Old evidence predates the classifier: positive usage is the best
+        # available proof that a turn really completed.
+        return int(per_event[index].get("totalTokens") or 0) > 0
+
+    successes = sum(1 for i, e in enumerate(events) if true_success(i, e))
+    pi_exit_zero = sum(1 for e in events if e.get("rc") == 0)
     summary = {
         "attempts": len(events),
-        "successes": sum(1 for e in events if e.get("rc") == 0),
-        "failures": sum(1 for e in events if e.get("rc") != 0),
+        "successes": successes,
+        "failures": len(events) - successes,
+        "pi_exit_zero": pi_exit_zero,
+        "pi_nonzero": sum(1 for e in events if e.get("rc") != 0),
+        "masked_rc0_zero_token": sum(
+            1 for i, e in enumerate(events)
+            if e.get("rc") == 0 and not true_success(i, e)
+        ),
         "rate_limit_attempts": sum(1 for e in events if e.get("rate_limit")),
         "timeouts": sum(1 for e in events if e.get("timeout")),
         "input_tokens": sum_field("input"),
@@ -213,7 +229,7 @@ def main():
         for index, event in enumerate(events):
             delta = max(0, int(event.get("rot_after", 0)) - int(event.get("rot_before", 0)))
             if delta > 0:
-                if int(per_event[index].get("totalTokens") or 0) > 0:
+                if true_success(index, event):
                     summary["requests_surviving_rotation"] += 1
                 else:
                     summary["requests_failing_during_rotation"] += 1
@@ -230,8 +246,8 @@ def main():
         summary["last_ts"] = events[-1].get("ts")
         summary["first_rate_limit_ts"] = summary.get("first_rate_limit_ts")
 
-    summary["true_successes"] = summary["events_with_tokens"]
-    summary["true_failures"] = summary["zero_token_events"]
+    summary["true_successes"] = successes
+    summary["true_failures"] = len(events) - successes
     summary["success_rate"] = (
         round(summary["true_successes"] / summary["attempts"], 4)
         if summary["attempts"]
@@ -244,6 +260,13 @@ def main():
     )
     summary["by_worker"] = dict(Counter(str(e.get("worker")) for e in events))
     summary["by_model"] = dict(Counter(str(e.get("model")) for e in events))
+    summary["failure_reasons"] = dict(Counter(
+        str(e.get("failure_reason") or "unknown")
+        for i, e in enumerate(events) if not true_success(i, e)
+    ))
+    summary["final_stop_reasons"] = dict(Counter(
+        str(e.get("final_stop_reason") or "unknown") for e in events
+    ))
     summary["per_event_tokens"] = [
         int(usage.get("totalTokens") or 0) for usage in per_event
     ]
@@ -255,6 +278,10 @@ def main():
             "task": event.get("task"),
             "attempt": event.get("attempt"),
             "rc": event.get("rc"),
+            "pi_rc": event.get("pi_rc"),
+            "true_success": true_success(index, event),
+            "failure_reason": event.get("failure_reason", ""),
+            "final_stop_reason": event.get("final_stop_reason", ""),
             "wall_ms": event.get("wall_ms"),
             "rate_limit": event.get("rate_limit"),
             "rot_before": event.get("rot_before"),
@@ -267,7 +294,7 @@ def main():
             "assistant_errors": int(usage.get("assistantErrors") or 0),
             "token_source": usage.get("source"),
         }
-        for event, usage in zip(events, per_event)
+        for index, (event, usage) in enumerate(zip(events, per_event))
     ]
 
     print(json.dumps(summary, indent=2, sort_keys=True))

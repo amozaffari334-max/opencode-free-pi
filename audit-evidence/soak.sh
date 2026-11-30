@@ -6,9 +6,11 @@ set -u
 export PATH="$HOME/.local/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLASSIFIER="$SCRIPT_DIR/soak-classify.py"
 ROOT="${SOAK_ROOT:-$HOME/soak}"
 DURATION="${SOAK_SECONDS:-7200}"
 MODEL="${SOAK_MODEL:-deepseek-v4.1-flash-free}"
+PI_BIN="${SOAK_PI_BIN:-pi}"
 WORKERS="${SOAK_WORKERS:-2}"
 REQ_TIMEOUT="${SOAK_REQUEST_TIMEOUT:-420}"
 DEADLINE=$(( $(date +%s) + DURATION ))
@@ -50,9 +52,10 @@ run_task() {
   local out="$ROOT/out-w${worker}-t${idx}-a${attempt}.jsonl"
   local err="$ROOT/err-w${worker}-t${idx}-a${attempt}.log"
   local start end rc rot_before rot_after ip usage rate timeout_flag
+  local classification class_rc true_ok
   start=$(date +%s%3N)
   rot_before=$(rotations); rot_before=${rot_before:-0}
-  ( cd "$dir" && timeout "$REQ_TIMEOUT" pi -p --mode json --approve \
+  ( cd "$dir" && timeout "$REQ_TIMEOUT" "$PI_BIN" -p --mode json --approve \
       --provider opencode-free --model "$MODEL" --thinking off "$task" \
       >"$out" 2>"$err" )
   rc=$?
@@ -88,32 +91,44 @@ PY
   fi
   timeout_flag=0
   [ "$rc" -eq 124 ] && timeout_flag=1
+  # Pi exits 0 after an error-only turn. The classifier, not the exit code,
+  # decides whether this attempt actually completed.
+  classification="$(python3 "$CLASSIFIER" --output "$out" --rc "$rc" 2>/dev/null)"
+  class_rc=$?
+  [ -n "$classification" ] || classification='{}'
+  true_ok=0
+  [ "$class_rc" -eq 0 ] && true_ok=1
   python3 "$SCRIPT_DIR/soak-record.py" --events "$EVENTS" --worker "$worker" --task "$idx" \
-    --attempt "$attempt" --rc "$rc" --wall-ms "$((end-start))" \
+    --attempt "$attempt" --rc "$rc" --classification "$classification" \
+    --wall-ms "$((end-start))" \
     --rot-before "$rot_before" --rot-after "$rot_after" --egress "$ip" \
     --rate-limit "$rate" --timeout "$timeout_flag" --usage "$usage" --model "$MODEL"
-  log "w=$worker t=$idx a=$attempt rc=$rc wall=$(( (end-start)/1000 ))s rot=${rot_before}->${rot_after} rate=$rate ip=$ip"
-  # Successful JSONL can be large; the record already has the usage.
-  [ "$rc" -eq 0 ] && rm -f "$out"
-  return "$rc"
+  log "w=$worker t=$idx a=$attempt pi_rc=$rc true=$true_ok wall=$(( (end-start)/1000 ))s rot=${rot_before}->${rot_after} rate=$rate ip=$ip"
+  # Keep failed output for evidence. Successful JSONL can be large; the
+  # record already has the usage.
+  [ "$true_ok" -eq 1 ] && rm -f "$out"
+  [ "$true_ok" -eq 1 ] && return 0
+  return 1
 }
 
 worker_loop() {
-  local worker=$1 idx=0 attempt rc
+  local worker=$1 idx=0 attempt ok
   mkdir -p "$ROOT/work$worker"
   while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     attempt=0
     while [ "$attempt" -lt 4 ] && [ "$(date +%s)" -lt "$DEADLINE" ]; do
-      run_task "$worker" "$idx" "$attempt"; rc=$?
-      [ "$rc" -eq 0 ] && break
+      run_task "$worker" "$idx" "$attempt"; ok=$?
+      [ "$ok" -eq 0 ] && break
       if grep -qiE 'free usage limit|rate.?limit|429' "$ROOT/err-w${worker}-t${idx}-a${attempt}.log" 2>/dev/null; then
         log "w=$worker t=$idx a=$attempt rate-limited; waiting 45s for the rotation cooldown"
         sleep 45
-        attempt=$((attempt+1))
       else
+        # A zero-token/error-only turn is retryable too. The old harness
+        # stopped here because Pi returned 0.
+        log "w=$worker t=$idx a=$attempt failed without a completion; retrying in 10s"
         sleep 10
-        break
       fi
+      attempt=$((attempt+1))
     done
     idx=$((idx+1))
   done

@@ -27,7 +27,7 @@ DEFAULTS = {
     "OUC_DISABLE_KILL_SWITCH": "1",
     "OUC_PIN": "0",
     "OUC_PSIPHON_BIN": os.path.join(BIN_DIR, "psiphon-tunnel-core"),
-    "OUC_PSIPHON_REGIONS": "US,CA",
+    "OUC_PSIPHON_REGIONS": "US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE",
     "OUC_PSIPHON_START_WAIT": "45",
     "OUC_ROTATION_TIMEOUT": "45",
     "OUC_PROXY_HTTP_PORT": "8080",

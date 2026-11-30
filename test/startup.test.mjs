@@ -144,6 +144,7 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
   assert.match(setup, /OUC_RISEUP_PROXY_SKIP_BUILD/);
   assert.match(setup, /build\.sh/);
   assert.match(launcher, /OUC_BACKEND_MODE:-psiphon/);
+  assert.match(launcher, /OUC_PSIPHON_REGIONS:-US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE/);
   assert.match(launcher, /OUC_RISEUP_MODE="\$\{OUC_RISEUP_MODE:-proxy\}"/);
   assert.match(launcher, /unset HTTP_PROXY HTTPS_PROXY ALL_PROXY/);
   assert.match(launcher, /SOURCE="\$\{OUC_INSTALL_DIR:-\$\{OUC_SOURCE/);
@@ -152,6 +153,7 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
   assert.match(supervisor, /BACKEND_PSIPHON/);
   assert.match(supervisor, /active_socks_port=cfg\.psiphon_socks_port/);
   assert.match(supervisor, /"OUC_RISEUP_MODE": "proxy"/);
+  assert.match(supervisor, /"OUC_PSIPHON_REGIONS": "US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE"/);
   assert.match(watchdog, /ouc-supervise-user\.py/);
   assert.match(start, /OUC_PROXY_HTTP_PORT/);
   assert.match(patch, /EstablishTunnelTimeoutSeconds/);
