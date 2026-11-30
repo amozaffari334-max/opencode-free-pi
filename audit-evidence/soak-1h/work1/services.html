@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Roasted &amp; Co. services — wholesale beans, brewing guidance, and hands-on workshops at our Portland roastery.">
+  <title>Services — Roasted &amp; Co.</title>
+  <script>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem('theme'); } catch (error) {}
+      var theme = stored === 'light' || stored === 'dark'
+        ? stored
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="Roasted and Co. — home">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <path d="M6 11h17v8a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6v-8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M23 13h2.5a3.5 3.5 0 0 1 0 7H23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M11 7c0-1.2 1-1.8 1-3M16 7c0-1.2 1-1.8 1-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-name">Roasted <em>&amp;</em> Co.</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <ul class="nav-list">
+          <li><a href="index.html#menu">Menu</a></li>
+          <li><a href="index.html#story">Our story</a></li>
+          <li><a href="index.html#visit">Visit</a></li>
+          <li><a href="blog.html">Blog</a></li>
+          <li><a href="about.html">About</a></li>
+          <li><a href="services.html" aria-current="page">Services</a></li>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="sitemap.html">Sitemap</a></li>
+        </ul>
+      </nav>
+
+      <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" title="Toggle dark mode">
+        <span class="theme-toggle-icon" aria-hidden="true">☀️</span>
+        <span class="theme-toggle-label">Dark mode</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="section" aria-labelledby="services-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">What we offer</p>
+          <h1 id="services-title">Coffee help, beyond the counter.</h1>
+          <p class="section-lede">Whether you run a café, brew at home, or just want to understand what is in your cup, we have a service for that.</p>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false">
+                <ellipse cx="12" cy="12" rx="6" ry="8.5" transform="rotate(35 12 12)" fill="none" stroke="currentColor" stroke-width="1.7"/>
+                <path d="M8.6 8.2c3.1 1.6 4.7 4.4 6.8 7.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <h2>Beans</h2>
+            <p>Wholesale lots and retail bags from the same small farms we roast for the bar. We deliver weekly around Portland and ship anywhere in the state.</p>
+            <p class="card-meta">Wholesale · Retail bags</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false">
+                <path d="M5 9h12v6a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5V9Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                <path d="M17 10.5h1.6a2.75 2.75 0 0 1 0 5.5H17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                <path d="M9 6c0-1 .8-1.4.8-2.4M13 6c0-1 .8-1.4.8-2.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <h2>Brewing</h2>
+            <p>Dial in your grinder, fix a bitter shot, or plan a batch-brew setup. Book a one-hour session at the bar and leave with a recipe written for your own equipment.</p>
+            <p class="card-meta">One-to-one · Café setup</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false">
+                <circle cx="9" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+                <path d="M3.5 19a5.5 5.5 0 0 1 11 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                <circle cx="17" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+                <path d="M15.5 19a4.5 4.5 0 0 1 5-4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <h2>Workshops</h2>
+            <p>Small-group sessions on cupping, filter brewing, and espresso fundamentals. Six seats per class, plenty of tasting, and beans to take home.</p>
+            <p class="card-meta">Monthly · Six seats</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section visit-section" aria-labelledby="services-cta-title">
+      <div class="container">
+        <div class="visit-card">
+          <div class="visit-copy">
+            <p class="eyebrow eyebrow-light">Let's talk coffee</p>
+            <h2 id="services-cta-title">Not sure where to start?</h2>
+            <p>Tell us what you brew on and what you are trying to fix. We will point you at the right service — or just the right bag of beans.</p>
+            <a class="btn btn-primary" href="contact.html">Get in touch</a>
+          </div>
+
+          <div class="visit-details">
+            <div>
+              <h3>Wholesale</h3>
+              <p>Standing orders, training, and equipment advice for cafés and offices.</p>
+            </div>
+            <div>
+              <h3>Workshops</h3>
+              <p>First Saturday of the month at 10am. Free public cuppings, paid deep dives.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p class="footer-copy">&copy; <span data-year>2026</span> Roasted &amp; Co. All rights reserved.</p>
+    <nav aria-label="Footer">
+      <ul class="footer-links">
+        <li><a href="index.html">Home</a></li>
+        <li><a href="about.html">About</a></li>
+        <li><a href="services.html">Services</a></li>
+        <li><a href="blog.html">Blog</a></li>
+        <li><a href="contact.html">Contact</a></li>
+        <li><a href="sitemap.html">Sitemap</a></li>
+      </ul>
+    </nav>
+  </footer>
+
+  <script src="js/main.js" defer></script>
+</body>
+</html>

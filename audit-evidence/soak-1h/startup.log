@@ -1,0 +1,120 @@
+2026-11-30T02:46:23+00:00 [bootstrap] Node.js v24.22.2 is installed
+2026-11-30T02:46:23+00:00 [bootstrap] Installing OpenCode 2
+[0m
+[0;2mInstalling [0mopencode [0;2mversion: [0m2.4.3[0m
+#####                                                                      8.1%#########                                                                 13.3%####################                                                      28.3%###############################                                           44.1%################################################                          67.9%#################################################################         91.4%######################################################################## 100.0%
+
+[0;2m                    [0m             ▄     
+[0;2m█▀▀█ █▀▀█ █▀▀█ █▀▀▄ [0m█▀▀▀ █▀▀█ █▀▀█ █▀▀█
+[0;2m█░░█ █░░█ █▀▀▀ █░░█ [0m█░░░ █░░█ █░░█ █▀▀▀
+[0;2m▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀  ▀ [0m▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+[0;2mOpenCode includes free models, to start:[0m
+
+cd <project>  [0;2m# Open directory[0m
+opencode      [0;2m# Run command[0m
+
+[0;2mFor more information visit [0mhttps://opencode.ai/docs
+
+
+2026-11-30T02:46:28+00:00 [bootstrap] Installed OpenCode 2.4.3 at /home/codespace/.opencode/bin/opencode
+2026-11-30T02:46:28+00:00 [bootstrap] Installing Pi
+
+  ██████
+  ██  ██
+  ████  ██
+  ██    ██
+
+[1m  Pi Installer[0m
+[2m  There are many agent harnesses but this one is yours[0m
+
+2026-11-30T02:52:39+00:00 [bootstrap] Node.js v24.22.2 is installed
+2026-11-30T02:52:39+00:00 [bootstrap] OpenCode 2.4.3 is installed at /home/codespace/.opencode/bin/opencode
+2026-11-30T02:52:39+00:00 [bootstrap] Pi is installed
+2026-11-30T02:52:39+00:00 [bootstrap] Fetching OpenCode Unlimited source for future rebuilds
+Cloning into '/workspaces/opencode-free-pi/.opencode-free/ouc-src-repo'...
+2026-11-30T02:52:41+00:00 [bootstrap] Installing OpenCode Unlimited (WARP proxy + Psiphon fallback)
+
+  =======================================
+  opencode-unlimited 2.7.3 — installer
+  =======================================
+
+  [32m✓[0m target user: codespace  (home: /home/codespace)
+  installing cloudflare-warp
+  [32m✓[0m warp-cli: /usr/bin/warp-cli
+  [32m✓[0m opencode: /home/codespace/.opencode/bin/opencode
+  installing psiphon-tunnel-core (fallback engine)
+  [32m✓[0m psiphon-tunnel-core: /usr/local/bin/psiphon-tunnel-core
+  [32m✓[0m psiphon fallback: ready (/usr/local/bin/psiphon-tunnel-core)
+  [33m![0m riseup fallback: unavailable — install openvpn to enable the third backend
+  [32m✓[0m proxy mode (no TUN needed): WARP SOCKS5 + local HTTP bridge
+  [33m![0m continuing WITHOUT the kill-switch — manual hop still works
+  building the Riseup userspace proxy (sing-box, strict TLS)
+  [32m✓[0m riseup proxy: ready (/usr/local/lib/opencode-unlimited/riseup-proxy/ouc-riseup-proxy)
+  [32m✓[0m state dir owned by codespace — daily commands work without sudo
+  [32m✓[0m installed /usr/local/bin/ouc
+  mode: portable (no systemd session needed)
+opencode-unlimited supervisor started (pid 11196)
+  [33m![0m no crontab: no watchdog. Run 'ouc watchdog' from your own scheduler.
+
+  starting warp-svc directly (no systemd in this environment)
+  [33m![0m WARP has no registration — creating one
+  [32m✓[0m warp tunnel: connected
+  verifying...
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 11196)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac1:76e0:830::57b:5e   block: 2a09:bac1:76e0:830
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 0   blacklisted blocks: 0
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+  [32m✓[0m done. Commands:
+    sudo ouc status      # health
+    ouc hop              # rotate to a fresh /64 now (asks the supervisor)
+    ouc hop --backend psiphon   # force the Psiphon fallback engine
+    sudo ouc rescue      # emergency: make the network work again
+    ouc doctor           # verify WARP + Psiphon readiness
+
+  Proxy mode: opencode must use the local bridge. Either run it through the
+  launcher (ouc lane <args>) or export it yourself:
+    export HTTPS_PROXY=http://127.0.0.1:8080
+
+2026-11-30T02:57:07+00:00 [bootstrap] OpenCode Unlimited installed
+2026-11-30T02:57:08+00:00 [bootstrap] WARP/Psiphon proxy is ready at http://127.0.0.1:8080
+2026-11-30T02:57:08+00:00 [bootstrap] Bootstrap complete
+Generating public/private ed25519 key pair.
+Your identification has been saved in /home/codespace/.ssh/id_ed25519
+Your public key has been saved in /home/codespace/.ssh/id_ed25519.pub
+The key fingerprint is:
+SHA256:uyJ125O1y9zaJsoZQSUe2ooisJKtjh/CP1OxFG7sNSM srv.us tunnel
+The key's randomart image is:
++--[ED25519 256]--+
+|          o .    |
+|     .   + +     |
+|.   o . . +      |
+| =   E = o       |
+|+ o = * S .      |
+|o. . =. .. ..    |
+|o.. .. ..o.o .   |
+|o..+. . .o+=oo.  |
+|.o..o. .. +o==o  |
++----[SHA256]-----+
+http://127.0.0.1:49374
+Installed OpenCode Free provider to /home/codespace/.pi/agent/extensions/opencode-free
+Pi starts the bridge automatically on session start.
+
+Next:
+  pi --list-models | grep opencode-free
+  pi --provider opencode-free --model <model-id-from-the-list>
+
+The model list is fetched live from the local OpenCode catalog on every Pi run.
+Bridge log: /home/codespace/.pi/agent/opencode-free-bridge.log

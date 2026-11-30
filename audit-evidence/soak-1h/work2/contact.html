@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Contact Ember & Oak — questions, wholesale, workshops, or a lost umbrella. Send us a message." />
+  <title>Contact — Ember & Oak</title>
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html" aria-label="Ember and Oak home">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">Ember&nbsp;&&nbsp;Oak</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <ul role="list">
+          <li><a href="about.html">About</a></li>
+          <li><a href="services.html">Services</a></li>
+          <li><a href="blog.html">Blog</a></li>
+          <li><a href="index.html#features">Why us</a></li>
+          <li><a href="index.html#menu">Menu</a></li>
+          <li><a href="contact.html" aria-current="page">Contact</a></li>
+        </ul>
+      </nav>
+
+      <a class="btn btn-small" href="index.html#visit">Find the shop</a>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="page-hero" id="top">
+      <div class="wrap">
+        <p class="eyebrow">Say hello</p>
+        <h1>Questions, beans, or a booking? Write to us.</h1>
+        <p class="lede">
+          Drop us a line about wholesale, a workshop seat, or the bag you'd like
+          set aside. We usually reply within a day, often with a question about
+          your water.
+        </p>
+      </div>
+    </section>
+
+    <section class="about-section" id="contact" aria-labelledby="contact-title">
+      <div class="wrap contact-layout">
+        <div class="contact-intro">
+          <header class="section-head">
+            <h2 id="contact-title">Send a message</h2>
+            <p id="form-hint">All fields are required. We'll never pass your details on.</p>
+          </header>
+
+          <aside class="hours-note" aria-labelledby="email-note-title">
+            <h3 id="email-note-title">Prefer email?</h3>
+            <p>
+              Reach us directly at
+              <a href="mailto:hello@emberandoak.example">hello@emberandoak.example</a>.
+            </p>
+            <p>
+              14 Kiln Lane, Old Quarter<br />
+              Open daily, 7am – 5pm.
+            </p>
+          </aside>
+        </div>
+
+        <form class="contact-form" id="contact-form" action="#" method="post" aria-labelledby="contact-title" aria-describedby="form-hint" novalidate>
+          <div class="form-field">
+            <label for="name">Your name</label>
+            <input
+              type="text"
+              id="name"
+              name="name"
+              autocomplete="name"
+              required
+              aria-describedby="name-error"
+            />
+            <p class="field-error" id="name-error" role="alert" hidden></p>
+          </div>
+
+          <div class="form-field">
+            <label for="email">Email address</label>
+            <input
+              type="email"
+              id="email"
+              name="email"
+              autocomplete="email"
+              inputmode="email"
+              required
+              aria-describedby="email-error"
+            />
+            <p class="field-error" id="email-error" role="alert" hidden></p>
+          </div>
+
+          <div class="form-field">
+            <label for="message">Your message</label>
+            <textarea
+              id="message"
+              name="message"
+              rows="6"
+              required
+              aria-describedby="message-error"
+            ></textarea>
+            <p class="field-error" id="message-error" role="alert" hidden></p>
+          </div>
+
+          <button class="btn" type="submit">Send message</button>
+          <p class="form-status" id="form-status" role="status" aria-live="polite" tabindex="-1"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="visit">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <span class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-text">Ember&nbsp;&&nbsp;Oak</span>
+        </span>
+        <p>14 Kiln Lane, Old Quarter<br />Open daily, 7am – 5pm</p>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer">
+        <ul role="list">
+          <li><a href="index.html">Home</a></li>
+          <li><a href="about.html">About</a></li>
+          <li><a href="services.html">Services</a></li>
+          <li><a href="blog.html">Blog</a></li>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="sitemap.html">Sitemap</a></li>
+        </ul>
+      </nav>
+
+      <p class="footer-note">© <span id="year">2026</span> Ember & Oak. Brewed with care.</p>
+    </div>
+  </footer>
+
+  <script src="js/main.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+2026-11-30T02:56:37 INFO  bridge listening on http://127.0.0.1:8080 -> socks5://<state.json active_socks_port>
+2026-11-30T02:56:37 INFO  bridge: upstream now socks5://127.0.0.1:40000
+2026-11-30T03:19:20 INFO  bridge listening on http://127.0.0.1:8080 -> socks5://<state.json active_socks_port>
+2026-11-30T03:19:20 INFO  bridge: upstream now socks5://127.0.0.1:40000
+2026-11-30T03:19:56 INFO  bridge: upstream now socks5://127.0.0.1:9060
+2026-11-30T03:20:01 INFO  bridge: upstream now socks5://127.0.0.1:9070
+2026-11-30T03:20:06 INFO  bridge: upstream now socks5://127.0.0.1:40000
+2026-11-30T03:26:36 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T03:26:39 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T03:32:52 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T03:32:55 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T03:40:43 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T03:40:45 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T03:50:09 INFO  bridge: drained 2 stale route connection(s)
+2026-11-30T03:50:12 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T03:51:15 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T03:51:16 WARN  bridge: [Errno 111] Connection refused
+2026-11-30T03:58:18 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T04:09:17 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T04:16:05 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T04:21:17 INFO  bridge: drained 3 stale route connection(s)
+2026-11-30T04:31:41 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T04:31:50 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T04:32:38 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T04:33:56 INFO  rotation start (manual-hop); egress=2a09:bac5:cbbe:154b::21f:d7
+2026-11-30T04:33:56 WARN  rotate-keys failed: 'fake-warp: simulated WARP failure' — falling back
+2026-11-30T04:33:56 INFO  waiting 9s for the old registration to clear
+2026-11-30T04:34:05 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 3s
+2026-11-30T04:34:08 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 6s
+2026-11-30T04:34:14 ERROR could not register a new device
+2026-11-30T04:34:14 INFO  waiting 9s for the old registration to clear
+2026-11-30T04:34:23 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 3s
+2026-11-30T04:34:26 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 6s
+2026-11-30T04:34:32 ERROR could not register a new device
+2026-11-30T04:34:32 WARN  rotation budget exhausted during re-registration
+2026-11-30T04:34:32 ERROR rotation FAILED after 56.34s: no fresh /64 available right now; every candidate was spent or unverifiable [nothing]
+2026-11-30T04:34:32 WARN  backend: escalating to Psiphon - 1 failed WARP attempts (threshold 1)
+2026-11-30T04:34:33 INFO  psiphon: started pid 55557 region=DE (DisableReplay=true, socks 9060)
+2026-11-30T04:34:59 INFO  bridge: upstream now socks5://127.0.0.1:9060
+2026-11-30T04:35:04 INFO  rotation done in 31.66s via psiphon@DE (fallback backend): 2a09:bac5:cbbe:154b -> 172.238.111.101/32 (verified with a real request)
+2026-11-30T04:35:10 INFO  bridge: upstream now socks5://127.0.0.1:40000
+2026-11-30T04:35:10 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T04:35:22 INFO  rotation spacing: waiting 6s (minimum 15-20s between rotations)
+2026-11-30T04:35:49 INFO  rotation start (manual-hop); egress=2a09:bac5:cbbf:1541::21e:f7
+2026-11-30T04:35:49 WARN  rotate-keys failed: 'fake-warp: simulated WARP failure' — falling back
+2026-11-30T04:35:49 INFO  waiting 9s for the old registration to clear
+2026-11-30T04:35:58 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 3s
+2026-11-30T04:36:01 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 6s
+2026-11-30T04:36:07 ERROR could not register a new device
+2026-11-30T04:36:07 INFO  waiting 9s for the old registration to clear
+2026-11-30T04:36:16 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 3s
+2026-11-30T04:36:19 WARN  registration new failed: 'fake-warp: simulated WARP failure' — retry in 6s
+2026-11-30T04:36:25 ERROR could not register a new device
+2026-11-30T04:36:25 WARN  rotation budget exhausted during re-registration
+2026-11-30T04:36:25 ERROR rotation FAILED after 62.39s: no fresh /64 available right now; every candidate was spent or unverifiable [nothing]
+2026-11-30T04:36:25 WARN  backend: every Psiphon region has been cycled - escalating to Riseup
+2026-11-30T04:36:25 WARN  backend: escalating to Riseup - 1 failed WARP attempts (threshold 1)
+2026-11-30T04:36:28 INFO  riseup: userspace proxy up on vpn03-par.riseup.net (163.172.20.106:80) socks=127.0.0.1:9070
+2026-11-30T04:36:28 INFO  bridge: upstream now socks5://127.0.0.1:9070
+2026-11-30T04:36:28 INFO  bridge: drained 1 stale route connection(s)
+2026-11-30T04:36:34 INFO  rotation done in 8.96s via riseup@Paris (Riseup): 2a09:bac5:cbbf:1541 -> 163.172.20.107/32 (verified with a real request)
+2026-11-30T04:36:40 INFO  bridge: upstream now socks5://127.0.0.1:40000
+2026-11-30T04:36:40 INFO  bridge: drained 1 stale route connection(s)

@@ -1,0 +1,515 @@
+2026-11-30T03:19:53.629Z Info {"message":"DeviceRegion: '' from ''"}
+2026-11-30T03:19:53.630Z Info {"message":"applied [6] parameters with tag ''"}
+2026-11-30T03:19:53.630Z Info {"message":"NetworkLatencyMultiplier Min/Max/Lambda: 1.000000/3.000000/2.000000"}
+2026-11-30T03:19:53.630Z BuildInfo {"buildInfo":{"buildDate":"2026-11-26T21:58:11+00:00","buildRepo":"https://github.com/Psiphon-Labs/psiphon-tunnel-core.git","buildRev":"97c7eb11de","goVersion":"go1.26.10","valuesRev":"e6305c25"}}
+2026-11-30T03:19:53.636Z SessionId {"sessionId":"1fe9de98055c018dd087f9347d962cdc"}
+2026-11-30T03:19:53.636Z NetworkID {"ID":"WIRED+[redacted]"}
+2026-11-30T03:19:53.637Z ListeningSocksProxyPort {"port":9060}
+2026-11-30T03:19:53.637Z ListeningHttpProxyPort {"port":9061}
+2026-11-30T03:19:53.637Z Info {"message":"running tunneled DSL fetcher"}
+2026-11-30T03:19:53.637Z Info {"message":"start establishing"}
+2026-11-30T03:19:53.637Z Info {"message":"running untunneled DSL fetcher"}
+2026-11-30T03:19:53.639Z Info {"message":"Memory metrics at psiphon.(*Controller).startEstablishing#2632: goroutines 17 | objects 6970 | alloc 1.1M | inuse 2.6M | sys 12.3M | cumulative 14853 1.8M"}
+2026-11-30T03:19:53.639Z Info {"message":"ServerEntryIterator.reset: entries 0, dial params 0, moved-to-front 0; durations: move-to-front 1.894µs, entries 601ns, total 5.39µs"}
+2026-11-30T03:19:53.639Z Warning {"message":"tactics request aborted: no capable servers"}
+2026-11-30T03:19:53.639Z Info {"message":"ServerEntryIterator.reset: entries 0, dial params 0, moved-to-front 0; durations: move-to-front 1.583µs, entries 692ns, total 18.013µs"}
+2026-11-30T03:19:53.639Z Info {"message":"completed server entry iteration"}
+2026-11-30T03:19:53.639Z CandidateServers {"count":0,"duration":"18.945µs","initialCount":0,"initialLimitTunnelProtocols":[],"initialLimitTunnelProtocolsCandidateCount":0,"limitTunnelDialPortNumbers":{},"limitTunnelProtocols":[],"region":"US","replayCandidateCount":10}
+2026-11-30T03:19:53.639Z AvailableEgressRegions {"regions":[]}
+2026-11-30T03:19:53.639Z Info {"message":"fetching common remote server list"}
+2026-11-30T03:19:53.639Z Info {"message":"fetching obfuscated remote server lists"}
+2026-11-30T03:19:54.001Z RemoteServerListResourceDownloadedBytes {"bytes":85926,"duration":"359.868675ms","url":"[redacted]"}
+2026-11-30T03:19:54.001Z RemoteServerListResourceDownloaded {"url":"[redacted]"}
+2026-11-30T03:19:54.217Z RemoteServerListResourceDownloadedBytes {"bytes":320439,"duration":"577.48235ms","url":"[redacted]"}
+2026-11-30T03:19:54.217Z RemoteServerListResourceDownloaded {"url":"[redacted]"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server ymWW3QtF"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server abn4swXg"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server k6O0Rbpn"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server AkQF0uaG"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server UzSogJsb"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server XnOLsSMj"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server 84jOIXWc"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server S+N4vH+G"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server kkVkpeYH"}
+2026-11-30T03:19:54.238Z Info {"message":"updated server 5uQ45+Vn"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server PGhRPLib"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server 8gD51Y3M"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server jM2lAXq3"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server BhOW9clc"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server 544OHcZ9"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server J3IItvDW"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server JG+qWp5r"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server aSglgu/2"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server MDpD0fFt"}
+2026-11-30T03:19:54.244Z Info {"message":"updated server lOsbBix/"}
+2026-11-30T03:19:54.250Z Info {"message":"updated server u0pu27Xx"}
+2026-11-30T03:19:54.250Z Info {"message":"updated server owYDreXF"}
+2026-11-30T03:19:54.250Z Info {"message":"updated server 9jkyQ7Ig"}
+2026-11-30T03:19:54.250Z Info {"message":"updated server zjJjgg43"}
+2026-11-30T03:19:54.250Z Info {"message":"updated server RJd+Q0Un"}
+2026-11-30T03:19:54.250Z Info {"message":"updated server 4r38NR8q"}
+2026-11-30T03:19:54.251Z Info {"message":"updated server oBW/doqK"}
+2026-11-30T03:19:54.251Z Info {"message":"updated server fdzopaOl"}
+2026-11-30T03:19:54.251Z Info {"message":"updated server wAIFlD+7"}
+2026-11-30T03:19:54.251Z Info {"message":"updated server UTTtURsO"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server KnDeWnOf"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server QJowX4NQ"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server wCIEblae"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server aN4sYBmM"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server GH8ZHuo6"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server 2t4/yocU"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server xwhKkwbq"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server NepRpM/h"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server cPbpVogh"}
+2026-11-30T03:19:54.256Z Info {"message":"updated server iabUNmm6"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server AeEDkuL8"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server Hx3jTA1Y"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server CWvXsaQ1"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server co0cxl4v"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server vq0cVhL6"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server QAlRpiVN"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server Hlsr+CVL"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server BtawFvj4"}
+2026-11-30T03:19:54.262Z Info {"message":"updated server 5HA6mlDh"}
+2026-11-30T03:19:54.263Z Info {"message":"updated server mSzB0Tz5"}
+2026-11-30T03:19:54.268Z Info {"message":"updated server UtWeqpjy"}
+2026-11-30T03:19:54.268Z Info {"message":"updated server TdvZqHpP"}
+2026-11-30T03:19:54.268Z Info {"message":"updated server UTYE4EfE"}
+2026-11-30T03:19:54.268Z Info {"message":"updated server s8sWxhYe"}
+2026-11-30T03:19:54.269Z Info {"message":"updated server 7u6TNeMZ"}
+2026-11-30T03:19:54.269Z Info {"message":"updated server CYdCwMZJ"}
+2026-11-30T03:19:54.269Z Info {"message":"updated server yHdZbJMe"}
+2026-11-30T03:19:54.269Z Info {"message":"updated server t/SQvaj7"}
+2026-11-30T03:19:54.269Z Info {"message":"updated server TgOXwJa/"}
+2026-11-30T03:19:54.269Z Info {"message":"updated server +UiqwjzR"}
+2026-11-30T03:19:54.275Z Info {"message":"updated server mDw3Yfh3"}
+2026-11-30T03:19:54.275Z Info {"message":"updated server Hu/hIXK3"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server j1CxhLee"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server /uNi+CFJ"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server ZCo16E0c"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server oD42eBRC"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server vVE3AfOs"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server hXaJ2ZIo"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server oHWOXk3m"}
+2026-11-30T03:19:54.276Z Info {"message":"updated server Uet2ig7n"}
+2026-11-30T03:19:54.281Z Info {"message":"updated server StHVEJRt"}
+2026-11-30T03:19:54.281Z Info {"message":"updated server AfKu2voQ"}
+2026-11-30T03:19:54.281Z Info {"message":"updated server 5PgJz4nC"}
+2026-11-30T03:19:54.281Z Info {"message":"updated server 2a1EGzE7"}
+2026-11-30T03:19:54.281Z Info {"message":"updated server /zhxHqAx"}
+2026-11-30T03:19:54.282Z Info {"message":"updated server jVDk97ll"}
+2026-11-30T03:19:54.282Z Info {"message":"updated server 1t2neICK"}
+2026-11-30T03:19:54.282Z Info {"message":"updated server 6+2GqGU2"}
+2026-11-30T03:19:54.282Z Info {"message":"updated server SztRQN66"}
+2026-11-30T03:19:54.282Z Info {"message":"updated server Q4HuZNgw"}
+2026-11-30T03:19:54.287Z Info {"message":"updated server Evl0e+8/"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server xNbPRypm"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server U8j4aAnP"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server 4lLQoi5s"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server 6ra50BpG"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server OrdUWmLQ"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server sI2nFhY/"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server sNhX91gB"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server bm/pSHh/"}
+2026-11-30T03:19:54.288Z Info {"message":"updated server s7Dy/uDr"}
+2026-11-30T03:19:54.293Z Info {"message":"updated server i+bpmT2s"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server X2ciltLZ"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server TaOnCORm"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server HV8Nq5ds"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server jK27cw5o"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server bZjd3m77"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server J+EvClBV"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server Q6VKjJjy"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server lf4NI6Oz"}
+2026-11-30T03:19:54.294Z Info {"message":"updated server lDio2dg6"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server dCjP1Ele"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server PhTHWHiu"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server 1/DNTmnH"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server ticLQlW7"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server hh0cSC76"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server e8OynpAg"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server H5mufiQ7"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server J3plXrM3"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server n/EoRXb9"}
+2026-11-30T03:19:54.299Z Info {"message":"updated server 0PmPdEqf"}
+2026-11-30T03:19:54.304Z Info {"message":"updated server qcTwuQ6m"}
+2026-11-30T03:19:54.304Z Info {"message":"updated server 5WvPa73u"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server DWc79AFJ"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server zBpYeP71"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server gWjgmMbL"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server C+yGyxkl"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server evPvm7ky"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server IaSbSY7x"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server sc9a/of0"}
+2026-11-30T03:19:54.305Z Info {"message":"updated server /hcQ0eDy"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server dps33o0s"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server qFFD/x6L"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server 1HltqUtg"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server MV2Kzs1F"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server R5GCcu9Y"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server 7xOIl3gy"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server GSf74pTB"}
+2026-11-30T03:19:54.310Z Info {"message":"updated server s11eyvKk"}
+2026-11-30T03:19:54.311Z Info {"message":"updated server BGHdCCyw"}
+2026-11-30T03:19:54.311Z Info {"message":"updated server UOZf/SV7"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server eLAGdjNn"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server vachjfLo"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server v9I4w0D7"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server JAHicCuQ"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server jTJDSE6M"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server Ziq/Gm2o"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server bVzinf2l"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server Dq4bVo+r"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server HRIKZVsz"}
+2026-11-30T03:19:54.316Z Info {"message":"updated server 7B1z8jmk"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server OHr6wTPK"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server aIEx1VFq"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server paEV7yyG"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server 9+u+gTUV"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server v7Mw9ReP"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server IMoOXY5D"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server OXhKjDOp"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server dJMMY9Fp"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server MKdBz8pr"}
+2026-11-30T03:19:54.321Z Info {"message":"updated server BQanSREe"}
+2026-11-30T03:19:54.326Z Info {"message":"updated server VrT6QnMW"}
+2026-11-30T03:19:54.326Z Info {"message":"updated server 018hCPtb"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server +X92U26h"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server lqTKDlC2"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server R4CkspxD"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server bjx+LFsN"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server oEbakhkT"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server 5Nd5ZZ0e"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server n8TMfu3g"}
+2026-11-30T03:19:54.327Z Info {"message":"updated server 1O6298CT"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server 9odXi7yi"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server s+1WMVAA"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server rYxB6nTj"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server XkSErXFP"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server 7wKomnHB"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server ZsOPg04O"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server ikcRnwKU"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server UCrbXJi/"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server JUztFuzX"}
+2026-11-30T03:19:54.332Z Info {"message":"updated server wlebfeZm"}
+2026-11-30T03:19:54.339Z Info {"message":"updated server D3+NOpCW"}
+2026-11-30T03:19:54.339Z Info {"message":"updated server PPO12Dc+"}
+2026-11-30T03:19:54.339Z Info {"message":"updated server kDu5InSv"}
+2026-11-30T03:19:54.339Z Info {"message":"updated server pYOM4Eyy"}
+2026-11-30T03:19:54.339Z Info {"message":"updated server 3WO4iWjz"}
+2026-11-30T03:19:54.339Z Info {"message":"updated server b4gwIKH1"}
+2026-11-30T03:19:54.340Z Info {"message":"updated server 4h3CheV2"}
+2026-11-30T03:19:54.340Z Info {"message":"updated server MF+n0A/d"}
+2026-11-30T03:19:54.340Z Info {"message":"updated server UQnCwiBE"}
+2026-11-30T03:19:54.340Z Info {"message":"updated server 0Mpr6qAp"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server 6k9i/ueg"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server DV5DAtVH"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server mO5tvKVX"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server VCEJR45M"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server y7iH58J6"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server nw62y8x+"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server X/eonP7P"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server mgZ0u+va"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server No20TqZT"}
+2026-11-30T03:19:54.345Z Info {"message":"updated server +ENHzMYk"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server KnwwdQHN"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server a5Ct6we6"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server oz6qRCYX"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server TtUgITyZ"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server PCr9/0jn"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server Z4Sq42Er"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server jAmzqyUr"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server DQRut540"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server uhn+qSsi"}
+2026-11-30T03:19:54.351Z Info {"message":"updated server 60gAOqIY"}
+2026-11-30T03:19:54.357Z Info {"message":"updated server mBwYdPvl"}
+2026-11-30T03:19:54.357Z Info {"message":"updated server z3vbTF21"}
+2026-11-30T03:19:54.357Z Info {"message":"updated server 988RY2KL"}
+2026-11-30T03:19:54.357Z Info {"message":"updated server vCqdWRPn"}
+2026-11-30T03:19:54.357Z Info {"message":"updated server 9JLDuuvj"}
+2026-11-30T03:19:54.357Z Info {"message":"updated server lCIeNMPm"}
+2026-11-30T03:19:54.357Z Info {"message":"updated server 7p4k5X2b"}
+2026-11-30T03:19:54.358Z Info {"message":"updated server BACrym/o"}
+2026-11-30T03:19:54.358Z Info {"message":"updated server odhM2Y/W"}
+2026-11-30T03:19:54.358Z Info {"message":"updated server fwDj1Iv7"}
+2026-11-30T03:19:54.363Z Info {"message":"updated server cKm2mZY5"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server g2WaUpF4"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server af/m4DBa"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server XLmCelbf"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server Q0D0KR1N"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server 7+NFFCO2"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server WtscAKeb"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server LuiNC/eq"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server XLZ0D9pb"}
+2026-11-30T03:19:54.364Z Info {"message":"updated server zWtYNRDI"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server 4bRTo940"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server zPq/LR4g"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server yEmFGEzY"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server JeZbhofX"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server I6quISnL"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server Nkpqj9xH"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server 0v587jZk"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server 6Nl5cdqb"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server PxZyxIWw"}
+2026-11-30T03:19:54.368Z Info {"message":"updated server 1/eG5+Tk"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server 34AYwW+x"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server 2PfDFe40"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server q2cgBrDV"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server 4oW5eh5h"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server DeXeFtX/"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server CP9u+86a"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server aJSFg3lO"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server 3ry+Liqd"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server mRdB3Wn3"}
+2026-11-30T03:19:54.374Z Info {"message":"updated server uF8vGJS/"}
+2026-11-30T03:19:54.380Z Info {"message":"updated server 09HsHH3L"}
+2026-11-30T03:19:54.380Z Info {"message":"updated server kpew6cjg"}
+2026-11-30T03:19:54.380Z Info {"message":"updated server QklApGwO"}
+2026-11-30T03:19:54.380Z Info {"message":"updated server hKpqEyok"}
+2026-11-30T03:19:54.381Z Info {"message":"updated server kqdXJGJy"}
+2026-11-30T03:19:54.381Z Info {"message":"updated server 8gBovOIH"}
+2026-11-30T03:19:54.381Z Info {"message":"updated server q99e+qCW"}
+2026-11-30T03:19:54.381Z Info {"message":"updated server wtyrG9nn"}
+2026-11-30T03:19:54.381Z Info {"message":"updated server mG1Dmvkx"}
+2026-11-30T03:19:54.381Z Info {"message":"updated server xaO5AUYA"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server LGe12YUJ"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server HXHwOMOX"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server GFoBWcBL"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server qvrd/bLu"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server p8HbZ0j4"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server VZ1fJaTz"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server 1faoR8Km"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server ve6M13Xy"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server VJbfogQ7"}
+2026-11-30T03:19:54.387Z Info {"message":"updated server jDeWSBfF"}
+2026-11-30T03:19:54.393Z Info {"message":"updated server lSifhqxb"}
+2026-11-30T03:19:54.393Z Info {"message":"updated server DQsY/qea"}
+2026-11-30T03:19:54.393Z Info {"message":"updated server 1LhWMWIQ"}
+2026-11-30T03:19:54.393Z Info {"message":"updated server ZP15ab8+"}
+2026-11-30T03:19:54.393Z Info {"message":"updated server rvVVcyRi"}
+2026-11-30T03:19:54.393Z Info {"message":"updated server Kt/lem8H"}
+2026-11-30T03:19:54.393Z Info {"message":"updated server 7m92wwC9"}
+2026-11-30T03:19:54.394Z Info {"message":"updated server 9DCdjiFs"}
+2026-11-30T03:19:54.394Z Info {"message":"updated server dKj3EFTu"}
+2026-11-30T03:19:54.394Z Info {"message":"updated server zicaDhux"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server EsSpA2X9"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server U/U8jqJm"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server hZ6pi1QO"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server arlFdiv+"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server 3sd0Cf2X"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server 23c2xqj2"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server o3fu8Z7I"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server sfvy8oPS"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server NELjsVLq"}
+2026-11-30T03:19:54.400Z Info {"message":"updated server +HgdINQz"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server oRr4VOPA"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server sBEIdJuo"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server rmgJjj6S"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server d4I3NDdB"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server niLVRxqD"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server huvkCU0M"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server erOgpH/U"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server 8zh2ZwfZ"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server 7ZEx+hrs"}
+2026-11-30T03:19:54.406Z Info {"message":"updated server NgveqCe+"}
+2026-11-30T03:19:54.412Z Info {"message":"updated server uMQtnK7n"}
+2026-11-30T03:19:54.412Z Info {"message":"updated server cPEFw7zK"}
+2026-11-30T03:19:54.412Z Info {"message":"updated server hHbzVkd1"}
+2026-11-30T03:19:54.412Z Info {"message":"updated server COeubeiA"}
+2026-11-30T03:19:54.413Z Info {"message":"updated server Fp05ZZvn"}
+2026-11-30T03:19:54.413Z Info {"message":"updated server L/xFKJQM"}
+2026-11-30T03:19:54.413Z Info {"message":"updated server 2YGk+CJD"}
+2026-11-30T03:19:54.413Z Info {"message":"updated server M6mgiAUE"}
+2026-11-30T03:19:54.413Z Info {"message":"updated server jPfaPHzh"}
+2026-11-30T03:19:54.413Z Info {"message":"updated server E0wDyBZ5"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server +yQup7B0"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server 4F9kbayT"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server bTj4382+"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server Q193l0On"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server FnmZb8nY"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server YQWIl/3t"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server rLhuejm9"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server 5qZzU458"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server hB2Jll2k"}
+2026-11-30T03:19:54.419Z Info {"message":"updated server pB3AxDs9"}
+2026-11-30T03:19:54.426Z Info {"message":"updated server ucAjTYcV"}
+2026-11-30T03:19:54.426Z Info {"message":"updated server iGPI5U+u"}
+2026-11-30T03:19:54.426Z Info {"message":"updated server Lh0VyUuK"}
+2026-11-30T03:19:54.426Z Info {"message":"updated server QlTzGnl3"}
+2026-11-30T03:19:54.426Z Info {"message":"updated server wZ7af22W"}
+2026-11-30T03:19:54.427Z Info {"message":"updated server 0d8Fq4Jg"}
+2026-11-30T03:19:54.427Z Info {"message":"updated server 7nv+zvyi"}
+2026-11-30T03:19:54.427Z Info {"message":"updated server +aX3deqO"}
+2026-11-30T03:19:54.427Z Info {"message":"updated server Ex/GfZ56"}
+2026-11-30T03:19:54.427Z Info {"message":"updated server z+Bk5gUc"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server WpocExEd"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server qDYeGIFr"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server 5XhGeJpq"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server cI2yIkOk"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server GowmrJ8D"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server 6W2PXYlZ"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server OrFw6fxq"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server cdYu9f8/"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server TgrkHl0m"}
+2026-11-30T03:19:54.433Z Info {"message":"updated server G9NQadUC"}
+2026-11-30T03:19:54.439Z Info {"message":"updated server tEYpWuVl"}
+2026-11-30T03:19:54.439Z Info {"message":"updated server 5YaqE9sO"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server 4kY42hG4"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server e+NFU73q"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server cUvimlvZ"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server gB9Wyt+a"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server iJ+9+HKv"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server XQIfG14k"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server ttmCpaSX"}
+2026-11-30T03:19:54.440Z Info {"message":"updated server ScktIvs8"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server 7wj6WFPG"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server Xiia4nxh"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server Fk+2PgTR"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server dmJ1z9Tm"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server DLASr5UD"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server pGd8x+kt"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server 5bE+1Tow"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server ZuFAc6sI"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server mpyMOTGJ"}
+2026-11-30T03:19:54.446Z Info {"message":"updated server Qg2nGKyr"}
+2026-11-30T03:19:54.452Z Info {"message":"updated server fHrX0THp"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server Nxo3d4iz"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server tYn/Z2VP"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server uSCTLhBI"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server FIGte/Ea"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server lx8f6Xmd"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server OLy8T0Of"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server 0SOAo+cY"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server 4Klu+YyU"}
+2026-11-30T03:19:54.453Z Info {"message":"updated server aMEIWv4a"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server mbA73gZR"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server cXU98CnK"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server xA+8a34Q"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server OVQiVklP"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server 7gW9mejG"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server JbAFPlW8"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server llfgGsSm"}
+2026-11-30T03:19:54.459Z Info {"message":"updated server bJla4dQB"}
+2026-11-30T03:19:54.460Z Info {"message":"updated server GteUClPt"}
+2026-11-30T03:19:54.460Z Info {"message":"updated server EmjPoNvZ"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server unHlk2po"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server sgya7SUe"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server eJ79sM2V"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server dFjdkysS"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server 5NagiK3s"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server ZKrODjHm"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server Ygh94yA8"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server ucw/CYfe"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server WbylKfDg"}
+2026-11-30T03:19:54.464Z Info {"message":"updated server DQIYzSyT"}
+2026-11-30T03:19:54.470Z Info {"message":"updated server BKkNbscV"}
+2026-11-30T03:19:54.470Z Info {"message":"updated server ohSD4tP2"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server vlL6G5eB"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server HGkpw63h"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server rkeLcln3"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server GLXwWaxM"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server gr0Gz4Ub"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server yTdCpGOt"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server 9F2bNtJZ"}
+2026-11-30T03:19:54.471Z Info {"message":"updated server tyEz17yR"}
+2026-11-30T03:19:54.478Z Info {"message":"updated server UCsUBNXd"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server edxjBN4W"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server jPA1Ot1A"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server d/H5I/Vp"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server 0d9vwTRi"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server BIpMZ6UU"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server B8KocN0M"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server 5q8eLHBB"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server NH0OxS6T"}
+2026-11-30T03:19:54.479Z Info {"message":"updated server n2dAiut1"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server ZbxQTyp4"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server HKVQGCm+"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server PhBHtDrf"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server EpZX1Ujc"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server CxyTCvg3"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server aM2ooElE"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server H0Q5bm1x"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server xdDRFG1n"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server EBUVKf1o"}
+2026-11-30T03:19:54.486Z Info {"message":"updated server 2CftUiIg"}
+2026-11-30T03:19:54.493Z Info {"message":"updated server mS7x7FDX"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server 8O7scoZh"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server VSTTJ6jf"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server NACJ+QiF"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server BjSHlxIq"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server qmWM0ef8"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server nKi1IgEa"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server R0mNLU3C"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server wwmnNIlZ"}
+2026-11-30T03:19:54.494Z Info {"message":"updated server m+ZZGHGu"}
+2026-11-30T03:19:54.497Z Info {"message":"updated server 1BB9v3w8"}
+2026-11-30T03:19:54.497Z Info {"message":"updated server uChCuR7M"}
+2026-11-30T03:19:54.497Z Info {"message":"updated server 6rcR46iw"}
+2026-11-30T03:19:55.640Z NetworkID {"ID":"WIRED+[redacted]"}
+2026-11-30T03:19:55.640Z Info {"message":"ServerEntryIterator.reset: entries 423, dial params 0, moved-to-front 0; durations: move-to-front 603.195µs, entries 82.604µs, total 698.494µs"}
+2026-11-30T03:19:55.644Z RequestingTactics {"DSLPrioritized":false,"candidateNumber":0,"candidatesMovedToFront":0,"diagnosticID":"eJ79sM2V","establishedTunnelsCount":0,"firstFrontedMeekCandidate":0,"isReplay":false,"networkType":"WIRED","protocol":"FRONTED-MEEK-OSSH","region":"ID","replayIgnoredChange":false,"uniqueCandidateEstimate":0}
+2026-11-30T03:19:55.695Z Info {"message":"negotiated HTTP/2 for eJ79sM2V"}
+2026-11-30T03:19:55.888Z Info {"message":"ServerEntryIterator.reset: entries 423, dial params -1, moved-to-front 0; durations: move-to-front 0s, entries 105.227µs, total 127.028µs"}
+2026-11-30T03:19:55.891Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":0,"candidatesMovedToFront":0,"diagnosticID":"G9NQadUC","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"QUIC-OSSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.896Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":1,"candidatesMovedToFront":0,"diagnosticID":"2CftUiIg","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"SSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.898Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":2,"candidatesMovedToFront":0,"diagnosticID":"8gD51Y3M","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"SSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.901Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":3,"candidatesMovedToFront":0,"diagnosticID":"gB9Wyt+a","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"SSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.903Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":4,"candidatesMovedToFront":0,"diagnosticID":"xdDRFG1n","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"SSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.909Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":5,"candidatesMovedToFront":0,"diagnosticID":"unHlk2po","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"QUIC-OSSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.910Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":7,"candidatesMovedToFront":0,"diagnosticID":"rLhuejm9","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"SSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.910Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":6,"candidatesMovedToFront":0,"diagnosticID":"HKVQGCm+","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"OSSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.913Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":8,"candidatesMovedToFront":0,"diagnosticID":"PhBHtDrf","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"QUIC-OSSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:55.915Z ConnectingServer {"DSLPrioritized":false,"candidateNumber":9,"candidatesMovedToFront":0,"diagnosticID":"YQWIl/3t","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"QUIC-OSSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:56.057Z ConnectedServer {"DSLPrioritized":false,"candidateNumber":2,"candidatesMovedToFront":0,"diagnosticID":"8gD51Y3M","establishedTunnelsCount":0,"firstFrontedMeekCandidate":-1,"isReplay":false,"networkType":"WIRED","protocol":"SSH","region":"US","replayIgnoredChange":false,"uniqueCandidateEstimate":10}
+2026-11-30T03:19:56.057Z Info {"message":"Memory metrics at psiphon.(*Controller).establishTunnelWorker#4050: goroutines 74 | objects 26192 | alloc 2.9M | inuse 4.8M | sys 17.3M | cumulative 259505 24.9M"}
+2026-11-30T03:19:56.059Z Info {"message":"stop establishing"}
+2026-11-30T03:19:56.060Z Warning {"message":"tactics request failed: psiphon.GetTactics#166: psiphon.fetchTactics#320: tactics.FetchTactics#1684: psiphon.(*MeekConn).ObfuscatedRoundTrip#1122: context canceled"}
+2026-11-30T03:19:56.063Z Info {"message":"stopped establishing"}
+2026-11-30T03:19:56.063Z Info {"message":"peak concurrent establish tunnels: 10"}
+2026-11-30T03:19:56.063Z Info {"message":"peak concurrent resource intensive establish tunnels: 4"}
+2026-11-30T03:19:56.064Z Info {"message":"Memory metrics at psiphon.(*Controller).stopEstablishing#3145: goroutines 27 | objects 19315 | alloc 2.4M | inuse 4.5M | sys 17.3M | cumulative 260548 25.0M"}
+2026-11-30T03:19:56.065Z Info {"message":"Datastore metrics at psiphon.(*Controller).stopEstablishing#3151: filesize 2.0M | freepages 28 | freealloc 120.0K | txcount 809 | writes 963 | writetime 181.69441ms"}
+2026-11-30T03:19:56.065Z Info {"message":"DNS metrics at psiphon.(*Controller).stopEstablishing#3154: resolves 3 | hit 0 | req v4/v6 0/0 | resp 0/0 | peak 0 | rtt n/a - n/a ms. | sys 0 | def 3/3"}
+2026-11-30T03:19:56.065Z Info {"message":"starting server context for 8gD51Y3M"}
+2026-11-30T03:19:56.090Z ClientRegion {"region":"US"}
+2026-11-30T03:19:56.094Z Info {"message":"updated server LkuFG4Gl"}
+2026-11-30T03:19:56.094Z Homepage {"url":"https://ipfounder.net/?sponsor_id=1BC527D3D09985CF\u0026sponsor=psiphon\u0026client_region=US\u0026client_asn=8075\u0026client_platform=android\u0026secret=580EfjEI29xL3hoyU6dgP4vSEVxdcGI7JDFkxgjds7PHulSEF0wmORpvzbqxyTwYtpowsY4xMFnfWEnTghe6l8jiV9K5QSZoir2i6fDeKJD6EhL6DkoYTEMu2EE9YJvy3LdCUZ7ncdVC6ipgWx06wznvDLbY1ajfcfRGCpfsQJei2q6tb0GSFh1QK3x3qXKwyjmNPc5J\u0026psiphon_external_homepage"}
+2026-11-30T03:19:56.094Z ClientUpgradeAvailable {"version":"509"}
+2026-11-30T03:19:56.094Z ServerTimestamp {"diagnosticID":"8gD51Y3M","timestamp":"2026-11-30T03:19:56Z"}
+2026-11-30T03:19:56.094Z ActiveAuthorizationIDs {"IDs":[],"diagnosticID":"8gD51Y3M"}
+2026-11-30T03:19:56.094Z TrafficRateLimits {"diagnosticID":"8gD51Y3M","downstreamBytesPerSecond":0,"upstreamBytesPerSecond":0}
+2026-11-30T03:19:56.099Z Info {"message":"applied [6 57] parameters with tag 'fea188caa01a6f32810149c58b4ba623'"}
+2026-11-30T03:19:56.099Z Info {"message":"NetworkLatencyMultiplier Min/Max/Lambda: 1.000000/3.000000/2.000000"}
+2026-11-30T03:19:56.099Z ApplicationParameters {"parameters":{"DeviceLocationPrecision":4}}
+2026-11-30T03:19:56.099Z Tunnels {"count":1}
+2026-11-30T03:19:56.099Z Info {"message":"Unreported persistent stats: 2; server entry check due: true"}
+2026-11-30T03:19:56.100Z ActiveTunnel {"diagnosticID":"8gD51Y3M","protocol":"SSH"}
+2026-11-30T03:19:56.100Z ConnectedServerRegion {"serverRegion":"US"}
+2026-11-30T03:19:56.194Z Info {"added":5,"message":"DSL: fetched active OSL IDs","removed":0,"total":5,"trace":"dsl.(*Fetcher).processOSLs#460","tunneled":true}
+2026-11-30T03:19:56.283Z Warning {"message":"SOCKS proxy accept error: AcceptSocks: socksPeekByte() failed: EOF"}
+2026-11-30T03:19:56.358Z Info {"added":5,"message":"DSL: fetched OSL FileSpecs","removed":0,"trace":"dsl.(*Fetcher).processOSLs.func1#500","tunneled":true}
+2026-11-30T03:19:56.471Z Info {"message":"updated server 6iVE8D6Q"}
+2026-11-30T03:19:56.473Z Info {"message":"updated server wIWNTC2A"}
+2026-11-30T03:19:56.476Z Info {"known":0,"message":"DSL: fetched server entries","tags":2,"trace":"dsl.(*Fetcher).Run.func1#258","tunneled":true,"updated":2}
+2026-11-30T03:19:58.013Z Warning {"message":"SOCKS proxy accept error: AcceptSocks: socksPeekByte() failed: EOF"}
+2026-11-30T03:19:58.690Z Warning {"message":"SOCKS proxy accept error: AcceptSocks: socksPeekByte() failed: EOF"}
+2026-11-30T03:20:02.485Z Info {"message":"shutdown by system"}
+2026-11-30T03:20:02.485Z Info {"message":"controller stopped"}
+2026-11-30T03:20:02.485Z Info {"message":"exiting tunneled DSL fetcher"}
+2026-11-30T03:20:02.485Z Info {"message":"exiting obfuscated remote server list fetcher"}
+2026-11-30T03:20:02.485Z Info {"message":"exiting connected reporter"}
+2026-11-30T03:20:02.485Z Info {"message":"exiting server entries reporter"}
+2026-11-30T03:20:02.485Z Info {"message":"exiting untunneled DSL fetcher"}
+2026-11-30T03:20:02.485Z Info {"message":"exiting establish tunnel watcher"}
+2026-11-30T03:20:02.485Z Info {"message":"exiting common remote server list fetcher"}
+2026-11-30T03:20:02.485Z Info {"message":"ServerEntryIterator.reset: entries 426, dial params -1, moved-to-front 0; durations: move-to-front 0s, entries 119.363µs, total 141.293µs"}
+2026-11-30T03:20:02.633Z Info {"message":"StatusRequestPayload: 966 total bytes, 0 client event bytes, 0 tag bytes, 903 stats bytes"}
+2026-11-30T03:20:02.658Z TotalBytesTransferred {"diagnosticID":"8gD51Y3M","received":25330,"sent":3605}
+2026-11-30T03:20:02.658Z Info {"message":"shutdown operate tunnel"}
+2026-11-30T03:20:02.659Z Warning {"message":"close tunnel ssh error: read tcp [redacted]-\u003e[redacted]: use of closed network connection"}
+2026-11-30T03:20:02.659Z Tunnels {"count":0}
+2026-11-30T03:20:02.659Z Info {"message":"exiting run tunnels"}
+2026-11-30T03:20:02.659Z Info {"message":"exiting controller"}
+2026-11-30T03:20:02.659Z Exiting {}
+2026-11-30T03:20:02.659Z Info {"message":"HTTP proxy stopped"}
+2026-11-30T03:20:02.659Z Info {"message":"SOCKS proxy stopped"}

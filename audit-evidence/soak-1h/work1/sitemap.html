@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Every page on the Roasted &amp; Co. site, in one index.">
+  <title>Sitemap — Roasted &amp; Co.</title>
+  <script>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem('theme'); } catch (error) {}
+      var theme = stored === 'light' || stored === 'dark'
+        ? stored
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header>
+    <nav aria-label="Primary">
+      <a href="index.html">Home</a>
+      <a href="blog.html">Blog</a>
+      <a href="contact.html">Contact</a>
+      <a href="sitemap.html" aria-current="page">Sitemap</a>
+      <a href="about.html">About</a>
+      <a href="services.html">Services</a>
+    </nav>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" title="Toggle dark mode">
+      <span class="theme-toggle-icon" aria-hidden="true">☀️</span>
+      <span class="theme-toggle-label">Dark mode</span>
+    </button>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <h1>Sitemap</h1>
+    <p>Every page on this site.</p>
+
+    <ul class="sitemap-list">
+      <li><a href="index.html">Home</a> — the starting point and a link to the contact page.</li>
+      <li><a href="blog.html">Blog</a> — news, notes, and updates from the team.</li>
+      <li><a href="contact.html">Contact</a> — send us a message with the contact form.</li>
+      <li><a href="about.html">About</a> — our story, the team, and opening hours.</li>
+      <li><a href="services.html">Services</a> — beans, brewing help, and workshops.</li>
+      <li><a href="sitemap.html">Sitemap</a> — this index of all pages.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <p class="footer-copy">&copy; <span data-year>2026</span> Roasted &amp; Co. All rights reserved.</p>
+    <nav aria-label="Footer">
+      <ul class="footer-links">
+        <li><a href="index.html">Home</a></li>
+        <li><a href="about.html">About</a></li>
+        <li><a href="services.html">Services</a></li>
+        <li><a href="blog.html">Blog</a></li>
+        <li><a href="contact.html">Contact</a></li>
+        <li><a href="sitemap.html">Sitemap</a></li>
+      </ul>
+    </nav>
+  </footer>
+
+  <script src="js/main.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,145 @@
+
+--- status: initial ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac1:76e0:830::57b:5e   block: 2a09:bac1:76e0:830
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 0   blacklisted blocks: 0
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- egress through 127.0.0.1:8080 ---
+2a09:bac1:76e0:830::57b:5e
+2026-11-30T03:19:33Z hop: warp-primary (--backend warp --wait 120)
+  old block: 2a09:bac1:76e0:830
+  new block: 2a09:bac1:7680:830
+  ✓ rotated in 2.6s — resend your message
+2026-11-30T03:19:37Z hop: warp-primary rc=0
+
+--- status: warp-primary ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac1:7680:830::4ff:55   block: 2a09:bac1:7680:830
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 1   blacklisted blocks: 1
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- egress through 127.0.0.1:8080 ---
+2a09:bac1:7680:830::4ff:55
+2026-11-30T03:19:38Z hop: psiphon (--backend psiphon --wait 120)
+  old block: 2a09:bac1:7680:830
+  new block: 173.230.157.136/32
+  backend: psiphon, region US
+  ✓ rotated in 17.5s — resend your message
+2026-11-30T03:19:57Z hop: psiphon rc=0
+
+--- status: psiphon ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 173.230.157.136   block: 173.230.157.136/32
+  · backend: Psiphon (DE next)   bridge -> socks5://127.0.0.1:9060   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 2   blacklisted blocks: 2
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ✓ ipv6 pin: off — the psiphon exit is IPv4, so the pin is lifted for the duration of the fallback
+
+
+--- egress through 127.0.0.1:8080 ---
+173.230.157.136
+2026-11-30T03:19:58Z hop: riseup (--backend riseup --wait 180)
+  old block: 173.230.157.136/32
+  new block: 51.159.198.48/32
+  backend: riseup, gateway ? (?)
+  ✓ rotated in 4.2s — resend your message
+2026-11-30T03:20:03Z hop: riseup rc=0
+
+--- status: riseup ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 51.159.198.48   block: 51.159.198.48/32
+  · backend: Riseup (vpn02-par.riseup.net, userspace proxy)   bridge -> socks5://127.0.0.1:9070   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 3   blacklisted blocks: 3
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ✓ ipv6 pin: off — the riseup exit is IPv4, so the pin is lifted for the duration of the fallback
+
+
+--- egress through 127.0.0.1:8080 ---
+51.159.198.48
+2026-11-30T03:20:06Z hop: warp-return (--backend warp --wait 120)
+  old block: 2a09:bac1:7680:830
+  new block: 2a09:bac5:cbbf:3228
+  ✓ rotated in 2.44s — resend your message
+2026-11-30T03:20:09Z hop: warp-return rc=0
+
+--- status: warp-return ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac5:cbbf:3228::4ff:59   block: 2a09:bac5:cbbf:3228
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 4   blacklisted blocks: 3
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- egress through 127.0.0.1:8080 ---
+2a09:bac5:cbbf:3228::4ff:59
+
+--- status: final ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac5:cbbf:3228::4ff:59   block: 2a09:bac5:cbbf:3228
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 4   blacklisted blocks: 3
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- egress through 127.0.0.1:8080 ---
+2a09:bac5:cbbf:3228::4ff:59
+
+--- ladder log lines ---
+2026-11-30T03:19:53 INFO  psiphon: started pid 18707 region=US (DisableReplay=true, socks 9060)
+2026-11-30T03:19:56 INFO  rotation done in 17.5s via psiphon@US (fallback backend): 2a09:bac1:7680:830 -> 173.230.157.136/32
+2026-11-30T03:20:01 INFO  riseup: userspace proxy up on vpn02-par.riseup.net (51.159.197.108:80) socks=127.0.0.1:9070
+2026-11-30T03:20:02 INFO  psiphon: stopped pid 18707
+2026-11-30T03:20:02 INFO  rotation done in 3.79s via riseup@Paris (Riseup): 173.230.157.136/32 -> 51.159.198.48/32
+2026-11-30T03:20:09 INFO  riseup: stopped ouc-riseup-proxy pid(s) [18778, 18784]
+2026-11-30T03:20:11Z preflight complete: /home/codespace/soak-preflight/preflight.log

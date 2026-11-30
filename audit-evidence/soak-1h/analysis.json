@@ -1,0 +1,100 @@
+{
+  "attempt_success_rate": 0.8103,
+  "attempt_wall_seconds": {
+    "max": 421,
+    "median": 85.5,
+    "p95": 420
+  },
+  "attempts": 58,
+  "attempts_per_completed_task": 1.23,
+  "backends": {
+    "WARP": 58
+  },
+  "estimated_start_epoch": 1796009030.223,
+  "events_with_tokens": 58,
+  "failure_reasons": {
+    "final assistant message is an error": 8,
+    "pi exit 124": 3
+  },
+  "final_stop_reasons": {
+    "error": 8,
+    "pending": 3,
+    "stop": 47
+  },
+  "first_ts": "2026-11-30T03:24:08Z",
+  "largest_completion_gaps_seconds": [
+    [
+      298,
+      "2026-11-30T04:21:04Z"
+    ],
+    [
+      280,
+      "2026-11-30T04:01:46Z"
+    ],
+    [
+      188,
+      "2026-11-30T03:58:38Z"
+    ],
+    [
+      186,
+      "2026-11-30T03:41:00Z"
+    ],
+    [
+      175,
+      "2026-11-30T03:50:29Z"
+    ]
+  ],
+  "largest_success_gaps_seconds": [
+    [
+      381,
+      "2026-11-30T03:47:03Z"
+    ],
+    [
+      289,
+      "2026-11-30T04:01:46Z"
+    ],
+    [
+      212,
+      "2026-11-30T03:58:14Z"
+    ],
+    [
+      196,
+      "2026-11-30T04:06:35Z"
+    ],
+    [
+      186,
+      "2026-11-30T03:41:00Z"
+    ]
+  ],
+  "last_ts": "2026-11-30T04:27:03Z",
+  "rate_limited_attempts": 27,
+  "rc0_failures": 8,
+  "rc0_partial_token_failures": 8,
+  "rc0_zero_token_failures": 0,
+  "requests_failing_during_rotation": 5,
+  "requests_surviving_rotation": 13,
+  "rotation_deltas_seen_by_attempts": 18,
+  "rotation_latency_seconds": {
+    "by_backend": {
+      "warp": 9
+    },
+    "count": 9,
+    "max": 23.07,
+    "median": 2.74,
+    "min": 2.47,
+    "p95": 23.07
+  },
+  "rotation_log_lines_total": 13,
+  "rotations": 9,
+  "task_success_rate": 0.9592,
+  "tasks_completed": 47,
+  "tasks_failed": 2,
+  "tasks_needing_retry": 6,
+  "tasks_started": 49,
+  "timeouts": 3,
+  "tokens_per_success": 132463,
+  "total_tokens": 6225744,
+  "true_failures": 11,
+  "true_successes": 47,
+  "wall_seconds": 3792
+}

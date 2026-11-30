@@ -1,0 +1,59 @@
+Mon Nov 30 03:23:46 UTC 2026
+Linux codespaces-862975 6.8.0-1070-azure #78~22.04.1-Ubuntu SMP Thu Sep 24 18:46:45 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+codespace=unknown
+model=deepseek-v4.1-flash-free
+workers=2
+regions=US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE
+ouc=2.7.3
+pi=1.7.0
+node=v24.22.2
+git=d64e4bc Derive the soak repo root from the script location
+
+--- ouc status ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac5:cbbf:3228::4ff:59   block: 2a09:bac5:cbbf:3228
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 4   blacklisted blocks: 3
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- ouc doctor ---
+
+  opencode-unlimited doctor — v2.7.3
+
+  ✓ warp tunnel (proxy mode)
+  ✓ supervisor (portable)
+  ✓ IPv6 egress: 2a09:bac5:cbbf:3228::4ff:59
+  – kill-switch (off: disabled at install time) (as recorded; sudo verifies)
+  ✓ leak posture: tunnel-only
+  ✓ opencode log readable: /home/codespace/.local/share/opencode/log/opencode.log
+  ✓ opencode binary: /home/codespace/.opencode/bin/opencode
+  ✓ rotations: 4  blocks blacklisted: 2
+  ✓ auto-resume: off (ouc run always resumes)   max 0 attempt(s), budget 900s
+  ✗ blacklist hygiene (no empty/invalid blocks)
+  ✓ psiphon fallback: ready (/usr/local/bin/psiphon-tunnel-core)
+  ✓ riseup fallback (proxy): ready (/usr/local/lib/opencode-unlimited/riseup-proxy/ouc-riseup-proxy)
+  ✓ no agent-rule/credits file planted by this tool
+
+  proxy mode (no TUN):
+    warp mode            : proxy
+    SOCKS5 127.0.0.1:40000 : open
+    HTTP bridge http://127.0.0.1:8080 : open
+    egress via the proxy : 2a09:bac5:cbbf:3228::4ff:59
+    egress family        : IPv6 /64 (rotatable)
+    current block        : 2a09:bac5:cbbf:3228
+    opencode must run with HTTPS_PROXY=http://127.0.0.1:8080
+    or simply            : ouc lane <your opencode args>
+
+
+--- bridge health ---
+curl: (22) The requested URL returned error: 401
+

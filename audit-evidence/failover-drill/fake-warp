@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Simulated broken WARP CLI for the failover drill only. The real warp-cli
+# and the real WARP tunnel are untouched.
+echo "fake-warp: simulated WARP failure" >&2
+exit 1

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Meet Roasted & Co. — our story, the team behind the bar, and opening hours at our Portland coffee shop.">
+  <title>About — Roasted &amp; Co.</title>
+  <script>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem('theme'); } catch (error) {}
+      var theme = stored === 'light' || stored === 'dark'
+        ? stored
+        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="Roasted and Co. — home">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <path d="M6 11h17v8a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6v-8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M23 13h2.5a3.5 3.5 0 0 1 0 7H23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M11 7c0-1.2 1-1.8 1-3M16 7c0-1.2 1-1.8 1-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-name">Roasted <em>&amp;</em> Co.</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <ul class="nav-list">
+          <li><a href="index.html#menu">Menu</a></li>
+          <li><a href="index.html#story">Our story</a></li>
+          <li><a href="index.html#visit">Visit</a></li>
+          <li><a href="blog.html">Blog</a></li>
+          <li><a href="about.html" aria-current="page">About</a></li>
+          <li><a href="services.html">Services</a></li>
+          <li><a href="contact.html">Contact</a></li>
+          <li><a href="sitemap.html">Sitemap</a></li>
+        </ul>
+      </nav>
+
+      <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false" title="Toggle dark mode">
+        <span class="theme-toggle-icon" aria-hidden="true">☀️</span>
+        <span class="theme-toggle-label">Dark mode</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="section" aria-labelledby="about-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">Our story</p>
+          <h1 id="about-title">A neighborhood shop, built one cup at a time.</h1>
+          <p class="section-lede">Roasted &amp; Co. started in 2014 with a tiny roaster, a folding table, and a stubborn belief that good coffee should feel like a welcome, not a transaction.</p>
+        </div>
+        <div class="prose">
+          <p>We began selling bags of beans at the Saturday market and pouring filter coffee for anyone who stopped to ask what we were roasting. A year later we signed the lease on the corner of Alder and 9th — the same room we call home today.</p>
+          <p>Since then, not much has changed on purpose. We still buy small lots directly from growers we know, roast in the back room in twelve-kilo batches, and write the menu on the same chalkboard every morning. What has changed is the number of neighbors who come through the door, and the length of the table we keep pulling extra chairs up to.</p>
+          <p>Our promise is simple: beans with a backstory, drinks made with care, and a warm room where you are never rushed. Whether you are here for a quick espresso or an afternoon with a book, there is a seat for you.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="team" aria-labelledby="team-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">The team</p>
+          <h2 id="team-title">The people behind the bar</h2>
+          <p class="section-lede">A small crew of roasters, baristas, and neighbors who care a little too much about the details.</p>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <h3>Maya Chen</h3>
+            <p>Maya founded the shop after a decade in restaurant kitchens. She sources every lot, runs the roaster on Tuesdays, and can usually be found cupping at the back table.</p>
+            <p class="card-meta">Founder · Head roaster</p>
+          </article>
+
+          <article class="card">
+            <h3>Jonah Reed</h3>
+            <p>Jonah leads the bar and the never-ending search for the perfect oat-milk pour. He trained half the crew and remembers every regular's order.</p>
+            <p class="card-meta">Bar lead · Espresso</p>
+          </article>
+
+          <article class="card">
+            <h3>Priya Nair</h3>
+            <p>Priya handles wholesale, community cuppings, and the shop's calendar. If you have hosted an event with us, you have probably worked with her.</p>
+            <p class="card-meta">Wholesale · Community</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section visit-section" id="hours" aria-labelledby="hours-title">
+      <div class="container">
+        <div class="visit-card">
+          <div class="visit-copy">
+            <p class="eyebrow eyebrow-light">Opening hours</p>
+            <h2 id="hours-title">Seven days a week</h2>
+            <p>Doors open early for the commute and stay open through the afternoon. Free public cuppings run on the first Saturday of every month at 10am.</p>
+            <a class="btn btn-primary" href="index.html#visit">Plan your visit</a>
+          </div>
+
+          <div class="visit-details">
+            <div>
+              <h3>Hours</h3>
+              <dl class="hours">
+                <div><dt>Mon – Fri</dt><dd>7am – 6pm</dd></div>
+                <div><dt>Saturday</dt><dd>8am – 6pm</dd></div>
+                <div><dt>Sunday</dt><dd>8am – 4pm</dd></div>
+              </dl>
+            </div>
+            <div>
+              <h3>Find us</h3>
+              <address>
+                214 SE Alder Street<br>
+                Portland, OR 97214
+              </address>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p class="footer-copy">&copy; <span data-year>2026</span> Roasted &amp; Co. All rights reserved.</p>
+    <nav aria-label="Footer">
+      <ul class="footer-links">
+        <li><a href="index.html">Home</a></li>
+        <li><a href="about.html">About</a></li>
+        <li><a href="services.html">Services</a></li>
+        <li><a href="blog.html">Blog</a></li>
+        <li><a href="contact.html">Contact</a></li>
+        <li><a href="sitemap.html">Sitemap</a></li>
+      </ul>
+    </nav>
+  </footer>
+
+  <script src="js/main.js" defer></script>
+</body>
+</html>

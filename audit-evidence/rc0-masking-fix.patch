@@ -1,0 +1,624 @@
+diff --git a/audit-evidence/soak-classify.py b/audit-evidence/soak-classify.py
+new file mode 100755
+index 0000000..72c39e2
+--- /dev/null
++++ b/audit-evidence/soak-classify.py
+@@ -0,0 +1,144 @@
++#!/usr/bin/env python3
++"""Classify one `pi -p --mode json` attempt as a real success or a failure.
++
++Pi 1.7.0 exits 0 after an error-only turn: the JSONL stream contains an
++assistant message with `stopReason: "error"`, no content, and zero usage, and
++the process still returns 0. A harness that trusts the exit code records those
++as successes. This classifier is the authority for the soak: a real success
++needs a final assistant `stopReason: "stop"` *and* positive token usage.
++
++Exit status is 0 only for a real success, 1 for every failure, and 2 for a
++classifier/input error. The JSON on stdout is deliberately small so the shell
++harness can record it verbatim.
++"""
++import argparse
++import json
++import sys
++
++STOP_SUCCESS = "stop"
++
++
++def classify(path: str, pi_rc: int) -> dict:
++    assistant_messages = 0
++    assistant_with_usage = 0
++    error_messages = 0
++    total_tokens = 0
++    stop_reasons = {}
++    last_stop = ""
++    error_text = ""
++    seen = set()
++
++    try:
++        fh = open(path, encoding="utf-8", errors="replace")
++    except OSError as exc:
++        return {
++            "true_success": False,
++            "reason": f"output unreadable: {exc}",
++            "pi_rc": pi_rc,
++            "assistant_messages": 0,
++            "assistant_with_usage": 0,
++            "assistant_error_messages": 0,
++            "total_tokens": 0,
++            "stop_reasons": {},
++            "final_stop_reason": "",
++        }
++
++    with fh:
++        for line in fh:
++            line = line.strip()
++            if not line:
++                continue
++            try:
++                data = json.loads(line)
++            except Exception:
++                continue
++            message = data.get("message") if isinstance(data, dict) else None
++            if not isinstance(message, dict) or message.get("role") != "assistant":
++                continue
++            usage = message.get("usage")
++            message_total = int(usage.get("totalTokens") or 0) if isinstance(usage, dict) else 0
++            # Pi's JSONL stream repeats the same assistant turn in message_end
++            # and turn_end. Count each turn once; otherwise tokens and error
++            # counts are doubled.
++            key = (
++                message.get("responseId") or "",
++                message.get("timestamp") or "",
++                str(message.get("stopReason") or ""),
++                message_total,
++                len(message.get("content") or []),
++            )
++            if key in seen:
++                continue
++            seen.add(key)
++            assistant_messages += 1
++            total_tokens += message_total
++            if message_total > 0:
++                assistant_with_usage += 1
++            stop = str(message.get("stopReason") or "")
++            last_stop = stop
++            if stop:
++                stop_reasons[stop] = stop_reasons.get(stop, 0) + 1
++            if stop == "error":
++                error_messages += 1
++                if not error_text:
++                    content = message.get("content")
++                    if isinstance(content, list):
++                        for part in content:
++                            if isinstance(part, dict) and part.get("type") == "text":
++                                error_text = str(part.get("text") or "")[:300]
++                                break
++                    elif content:
++                        error_text = str(content)[:300]
++
++    true_success = (
++        pi_rc == 0
++        and assistant_messages > 0
++        and total_tokens > 0
++        and last_stop == STOP_SUCCESS
++    )
++    if pi_rc != 0:
++        reason = f"pi exit {pi_rc}"
++    elif assistant_messages == 0:
++        reason = "no assistant message"
++    elif total_tokens <= 0:
++        reason = "zero tokens (error-only turn)"
++    elif last_stop == "error":
++        reason = "final assistant message is an error"
++    elif last_stop != STOP_SUCCESS:
++        reason = f"final assistant stopReason={last_stop or 'missing'}"
++    else:
++        reason = "ok"
++
++    return {
++        "true_success": true_success,
++        "reason": reason,
++        "pi_rc": pi_rc,
++        "assistant_messages": assistant_messages,
++        "assistant_with_usage": assistant_with_usage,
++        "assistant_error_messages": error_messages,
++        "total_tokens": total_tokens,
++        "stop_reasons": stop_reasons,
++        "final_stop_reason": last_stop,
++        "error_text": error_text,
++    }
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--output", required=True,
++                        help="Pi --mode json stdout JSONL file")
++    parser.add_argument("--rc", type=int, required=True, help="Pi exit code")
++    args = parser.parse_args()
++
++    result = classify(args.output, args.rc)
++    print(json.dumps(result, separators=(",", ":"), sort_keys=True))
++    return 0 if result["true_success"] else 1
++
++
++if __name__ == "__main__":
++    try:
++        sys.exit(main())
++    except Exception as exc:  # classifier failure must never look like success
++        print(json.dumps({"true_success": False,
++                          "reason": f"classifier error: {exc}"}))
++        sys.exit(2)
+diff --git a/audit-evidence/soak-record.py b/audit-evidence/soak-record.py
+index 7024828..a40059f 100644
+--- a/audit-evidence/soak-record.py
++++ b/audit-evidence/soak-record.py
+@@ -9,11 +9,15 @@ parser.add_argument("--events", required=True)
+ parser.add_argument("--worker", type=int, required=True)
+ parser.add_argument("--task", type=int, required=True)
+ parser.add_argument("--attempt", type=int, required=True)
+-parser.add_argument("--rc", type=int, required=True)
++parser.add_argument("--rc", type=int, required=True,
++                    help="raw Pi exit code; not proof of success")
++parser.add_argument("--classification", default="",
++                    help="JSON from soak-classify.py")
+ parser.add_argument("--wall-ms", type=int, required=True)
+ parser.add_argument("--rot-before", type=int, default=0)
+ parser.add_argument("--rot-after", type=int, default=0)
+ parser.add_argument("--egress", default="")
++parser.add_argument("--backend", default="")
+ parser.add_argument("--rate-limit", type=int, default=0)
+ parser.add_argument("--timeout", type=int, default=0)
+ parser.add_argument("--usage", default="{}")
+@@ -24,6 +28,10 @@ try:
+     usage = json.loads(args.usage)
+ except Exception:
+     usage = {}
++try:
++    classification = json.loads(args.classification) if args.classification else {}
++except Exception:
++    classification = {}
+ 
+ record = {
+     "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+@@ -32,10 +40,17 @@ record = {
+     "attempt": args.attempt,
+     "model": args.model,
+     "rc": args.rc,
++    "pi_rc": int(classification.get("pi_rc", args.rc)),
++    "true_success": classification.get("true_success"),
++    "failure_reason": classification.get("reason", ""),
++    "stop_reasons": classification.get("stop_reasons", {}),
++    "assistant_error_messages": classification.get("assistant_error_messages"),
++    "final_stop_reason": classification.get("final_stop_reason", ""),
+     "wall_ms": args.wall_ms,
+     "rot_before": args.rot_before,
+     "rot_after": args.rot_after,
+     "egress": args.egress,
++    "backend": args.backend,
+     "rate_limit": bool(args.rate_limit),
+     "timeout": bool(args.timeout),
+     "usage": usage,
+diff --git a/audit-evidence/soak-summary.py b/audit-evidence/soak-summary.py
+index a1f8476..b32c4a1 100644
+--- a/audit-evidence/soak-summary.py
++++ b/audit-evidence/soak-summary.py
+@@ -166,10 +166,35 @@ def main():
+     def sum_field(key):
+         return sum(int(usage.get(key) or 0) for usage in per_event)
+ 
++    def true_success(index, event):
++        recorded = event.get("true_success")
++        if recorded is not None:
++            return bool(recorded)
++        # Old evidence predates the classifier: positive usage is the best
++        # available proof that a turn really completed.
++        return int(per_event[index].get("totalTokens") or 0) > 0
++
++    successes = sum(1 for i, e in enumerate(events) if true_success(i, e))
++    pi_exit_zero = sum(1 for e in events if e.get("rc") == 0)
+     summary = {
+         "attempts": len(events),
+-        "successes": sum(1 for e in events if e.get("rc") == 0),
+-        "failures": sum(1 for e in events if e.get("rc") != 0),
++        "successes": successes,
++        "failures": len(events) - successes,
++        "pi_exit_zero": pi_exit_zero,
++        "pi_nonzero": sum(1 for e in events if e.get("rc") != 0),
++        # rc=0 is not proof of success. Keep the historical zero-token
++        # counter, but also report every rc=0 failure: a partial turn can
++        # spend tokens and still end with a final assistant error.
++        "masked_rc0_zero_token": sum(
++            1 for i, e in enumerate(events)
++            if e.get("rc") == 0
++            and not true_success(i, e)
++            and int(per_event[i].get("totalTokens") or 0) == 0
++        ),
++        "rc0_masked_failures": sum(
++            1 for i, e in enumerate(events)
++            if e.get("rc") == 0 and not true_success(i, e)
++        ),
+         "rate_limit_attempts": sum(1 for e in events if e.get("rate_limit")),
+         "timeouts": sum(1 for e in events if e.get("timeout")),
+         "input_tokens": sum_field("input"),
+@@ -213,7 +238,7 @@ def main():
+         for index, event in enumerate(events):
+             delta = max(0, int(event.get("rot_after", 0)) - int(event.get("rot_before", 0)))
+             if delta > 0:
+-                if int(per_event[index].get("totalTokens") or 0) > 0:
++                if true_success(index, event):
+                     summary["requests_surviving_rotation"] += 1
+                 else:
+                     summary["requests_failing_during_rotation"] += 1
+@@ -230,8 +255,8 @@ def main():
+         summary["last_ts"] = events[-1].get("ts")
+         summary["first_rate_limit_ts"] = summary.get("first_rate_limit_ts")
+ 
+-    summary["true_successes"] = summary["events_with_tokens"]
+-    summary["true_failures"] = summary["zero_token_events"]
++    summary["true_successes"] = successes
++    summary["true_failures"] = len(events) - successes
+     summary["success_rate"] = (
+         round(summary["true_successes"] / summary["attempts"], 4)
+         if summary["attempts"]
+@@ -244,6 +269,16 @@ def main():
+     )
+     summary["by_worker"] = dict(Counter(str(e.get("worker")) for e in events))
+     summary["by_model"] = dict(Counter(str(e.get("model")) for e in events))
++    summary["by_backend"] = dict(Counter(
++        str(e.get("backend") or "unknown") for e in events
++    ))
++    summary["failure_reasons"] = dict(Counter(
++        str(e.get("failure_reason") or "unknown")
++        for i, e in enumerate(events) if not true_success(i, e)
++    ))
++    summary["final_stop_reasons"] = dict(Counter(
++        str(e.get("final_stop_reason") or "unknown") for e in events
++    ))
+     summary["per_event_tokens"] = [
+         int(usage.get("totalTokens") or 0) for usage in per_event
+     ]
+@@ -255,11 +290,16 @@ def main():
+             "task": event.get("task"),
+             "attempt": event.get("attempt"),
+             "rc": event.get("rc"),
++            "pi_rc": event.get("pi_rc"),
++            "true_success": true_success(index, event),
++            "failure_reason": event.get("failure_reason", ""),
++            "final_stop_reason": event.get("final_stop_reason", ""),
+             "wall_ms": event.get("wall_ms"),
+             "rate_limit": event.get("rate_limit"),
+             "rot_before": event.get("rot_before"),
+             "rot_after": event.get("rot_after"),
+             "egress": event.get("egress"),
++            "backend": event.get("backend", ""),
+             "tokens": int(usage.get("totalTokens") or 0),
+             "input": int(usage.get("input") or 0),
+             "output": int(usage.get("output") or 0),
+@@ -267,7 +307,7 @@ def main():
+             "assistant_errors": int(usage.get("assistantErrors") or 0),
+             "token_source": usage.get("source"),
+         }
+-        for event, usage in zip(events, per_event)
++        for index, (event, usage) in enumerate(zip(events, per_event))
+     ]
+ 
+     print(json.dumps(summary, indent=2, sort_keys=True))
+diff --git a/audit-evidence/soak.sh b/audit-evidence/soak.sh
+index 2943871..cf1cc93 100644
+--- a/audit-evidence/soak.sh
++++ b/audit-evidence/soak.sh
+@@ -1,14 +1,18 @@
+ #!/usr/bin/env bash
+-# Two-hour real-world soak: Pi -> opencode-free-pi bridge -> OUC Psiphon proxy.
+-# Each attempt is one `pi -p --mode json` coding task. On a 429 the harness
+-# waits out the bridge's 30s rotation cooldown and retries the same task.
++# Real-world soak: Pi -> opencode-free-pi bridge -> OUC WARP/Psiphon/Riseup
++# ladder. Each attempt is one `pi -p --mode json` coding task. On a 429 the
++# harness waits out the bridge's 30s rotation cooldown and retries the same
++# task; zero-token/error-only turns are retried too. The classifier, not Pi's
++# exit code, decides whether an attempt succeeded.
+ set -u
+ export PATH="$HOME/.local/bin:$PATH"
+ 
+ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++CLASSIFIER="$SCRIPT_DIR/soak-classify.py"
+ ROOT="${SOAK_ROOT:-$HOME/soak}"
+ DURATION="${SOAK_SECONDS:-7200}"
+ MODEL="${SOAK_MODEL:-deepseek-v4.1-flash-free}"
++PI_BIN="${SOAK_PI_BIN:-pi}"
+ WORKERS="${SOAK_WORKERS:-2}"
+ REQ_TIMEOUT="${SOAK_REQUEST_TIMEOUT:-420}"
+ DEADLINE=$(( $(date +%s) + DURATION ))
+@@ -40,7 +44,11 @@ rotations() {
+   ouc status 2>/dev/null | sed -n 's/.*rotations: \([0-9][0-9]*\).*/\1/p' | head -1
+ }
+ egress() {
+-  ouc status 2>/dev/null | sed -n 's/.*egress: \([0-9][0-9.]*\).*/\1/p' | head -1
++  # WARP exits are IPv6; do not restrict this to digits and dots.
++  ouc status 2>/dev/null | sed -n 's/.*egress: \([^ ]*\).*/\1/p' | head -1
++}
++backend_name() {
++  ouc status 2>/dev/null | sed -n 's/.*backend: \([^ ]*\).*/\1/p' | head -1
+ }
+ 
+ run_task() {
+@@ -49,16 +57,18 @@ run_task() {
+   local task="${TASKS[$(( (idx + worker * 3) % ${#TASKS[@]} ))]}"
+   local out="$ROOT/out-w${worker}-t${idx}-a${attempt}.jsonl"
+   local err="$ROOT/err-w${worker}-t${idx}-a${attempt}.log"
+-  local start end rc rot_before rot_after ip usage rate timeout_flag
++  local start end rc rot_before rot_after ip backend usage rate timeout_flag
++  local classification class_rc true_ok
+   start=$(date +%s%3N)
+   rot_before=$(rotations); rot_before=${rot_before:-0}
+-  ( cd "$dir" && timeout "$REQ_TIMEOUT" pi -p --mode json --approve \
++  ( cd "$dir" && timeout "$REQ_TIMEOUT" "$PI_BIN" -p --mode json --approve \
+       --provider opencode-free --model "$MODEL" --thinking off "$task" \
+       >"$out" 2>"$err" )
+   rc=$?
+   end=$(date +%s%3N)
+   rot_after=$(rotations); rot_after=${rot_after:-0}
+   ip=$(egress)
++  backend=$(backend_name); backend=${backend:-unknown}
+   usage=$(python3 - "$out" <<'PY'
+ import json, sys
+ best = {}
+@@ -88,32 +98,47 @@ PY
+   fi
+   timeout_flag=0
+   [ "$rc" -eq 124 ] && timeout_flag=1
++  # Pi exits 0 after an error-only turn. The classifier, not the exit code,
++  # decides whether this attempt actually completed.
++  classification="$(python3 "$CLASSIFIER" --output "$out" --rc "$rc" 2>/dev/null)"
++  class_rc=$?
++  [ -n "$classification" ] || classification='{}'
++  true_ok=0
++  [ "$class_rc" -eq 0 ] && true_ok=1
+   python3 "$SCRIPT_DIR/soak-record.py" --events "$EVENTS" --worker "$worker" --task "$idx" \
+-    --attempt "$attempt" --rc "$rc" --wall-ms "$((end-start))" \
++    --attempt "$attempt" --rc "$rc" --classification "$classification" \
++    --wall-ms "$((end-start))" \
+     --rot-before "$rot_before" --rot-after "$rot_after" --egress "$ip" \
++    --backend "$backend" \
+     --rate-limit "$rate" --timeout "$timeout_flag" --usage "$usage" --model "$MODEL"
+-  log "w=$worker t=$idx a=$attempt rc=$rc wall=$(( (end-start)/1000 ))s rot=${rot_before}->${rot_after} rate=$rate ip=$ip"
+-  # Successful JSONL can be large; the record already has the usage.
+-  [ "$rc" -eq 0 ] && rm -f "$out"
+-  return "$rc"
++  log "w=$worker t=$idx a=$attempt pi_rc=$rc true=$true_ok wall=$(( (end-start)/1000 ))s rot=${rot_before}->${rot_after} backend=$backend rate=$rate ip=$ip"
++  # Keep failed output for evidence. Successful JSONL can be large; the
++  # record already has the usage.
++  [ "$true_ok" -eq 1 ] && rm -f "$out"
++  [ "$true_ok" -eq 1 ] && return 0
++  return 1
+ }
+ 
+ worker_loop() {
+-  local worker=$1 idx=0 attempt rc
++  local worker=$1 idx=0 attempt ok
+   mkdir -p "$ROOT/work$worker"
+   while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+     attempt=0
+     while [ "$attempt" -lt 4 ] && [ "$(date +%s)" -lt "$DEADLINE" ]; do
+-      run_task "$worker" "$idx" "$attempt"; rc=$?
+-      [ "$rc" -eq 0 ] && break
+-      if grep -qiE 'free usage limit|rate.?limit|429' "$ROOT/err-w${worker}-t${idx}-a${attempt}.log" 2>/dev/null; then
++      run_task "$worker" "$idx" "$attempt"; ok=$?
++      [ "$ok" -eq 0 ] && break
++      if grep -qiE 'free usage limit|rate.?limit|429' \
++          "$ROOT/err-w${worker}-t${idx}-a${attempt}.log" \
++          "$ROOT/out-w${worker}-t${idx}-a${attempt}.jsonl" 2>/dev/null; then
+         log "w=$worker t=$idx a=$attempt rate-limited; waiting 45s for the rotation cooldown"
+         sleep 45
+-        attempt=$((attempt+1))
+       else
++        # A zero-token/error-only turn is retryable too. The old harness
++        # stopped here because Pi returned 0.
++        log "w=$worker t=$idx a=$attempt failed without a completion; retrying in 10s"
+         sleep 10
+-        break
+       fi
++      attempt=$((attempt+1))
+     done
+     idx=$((idx+1))
+   done
+diff --git a/audit-evidence/test-soak-classify.py b/audit-evidence/test-soak-classify.py
+new file mode 100755
+index 0000000..45492fc
+--- /dev/null
++++ b/audit-evidence/test-soak-classify.py
+@@ -0,0 +1,108 @@
++#!/usr/bin/env python3
++"""Regression tests for the rc=0 masking fix.
++
++Run with: python3 audit-evidence/test-soak-classify.py
++"""
++import importlib.util
++import json
++import os
++import tempfile
++import unittest
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SPEC = importlib.util.spec_from_file_location(
++    "soak_classify", os.path.join(HERE, "soak-classify.py")
++)
++CLASSIFY = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(CLASSIFY)
++
++
++def assistant(stop, total_tokens=0, text=""):
++    content = [{"type": "text", "text": text}] if text else []
++    return {
++        "type": "message",
++        "message": {
++            "role": "assistant",
++            "stopReason": stop,
++            "content": content,
++            "usage": {
++                "input": total_tokens,
++                "output": 0,
++                "cacheRead": 0,
++                "cacheWrite": 0,
++                "reasoning": 0,
++                "totalTokens": total_tokens,
++            },
++        },
++    }
++
++
++class ClassifierTest(unittest.TestCase):
++    def classify(self, messages, rc=0):
++        with tempfile.NamedTemporaryFile(
++            "w", suffix=".jsonl", delete=False, encoding="utf-8"
++        ) as fh:
++            for message in messages:
++                fh.write(json.dumps(message) + "\n")
++            path = fh.name
++        try:
++            return CLASSIFY.classify(path, rc)
++        finally:
++            os.unlink(path)
++
++    def test_error_only_turn_with_rc0_is_not_success(self):
++        result = self.classify([assistant("error")], rc=0)
++        self.assertFalse(result["true_success"])
++        self.assertEqual(result["total_tokens"], 0)
++        self.assertEqual(result["assistant_error_messages"], 1)
++        self.assertIn("zero tokens", result["reason"])
++
++    def test_completed_turn_with_usage_is_success(self):
++        result = self.classify(
++            [assistant("toolUse", 100), assistant("stop", 250)], rc=0
++        )
++        self.assertTrue(result["true_success"])
++        self.assertEqual(result["total_tokens"], 350)
++        self.assertEqual(result["final_stop_reason"], "stop")
++
++    def test_message_end_and_turn_end_are_counted_once(self):
++        turn = assistant("stop", 250)
++        turn["message"]["responseId"] = "resp-1"
++        turn["message"]["timestamp"] = 123
++        duplicate = json.loads(json.dumps(turn))
++        duplicate["type"] = "turn_end"
++        result = self.classify([turn, duplicate], rc=0)
++        self.assertTrue(result["true_success"])
++        self.assertEqual(result["assistant_messages"], 1)
++        self.assertEqual(result["total_tokens"], 250)
++
++    def test_nonzero_pi_exit_is_failure_even_with_usage(self):
++        result = self.classify([assistant("stop", 250)], rc=1)
++        self.assertFalse(result["true_success"])
++        self.assertIn("pi exit 1", result["reason"])
++
++    def test_empty_output_with_rc0_is_failure(self):
++        result = self.classify([], rc=0)
++        self.assertFalse(result["true_success"])
++        self.assertIn("no assistant message", result["reason"])
++
++    def test_final_error_after_a_good_turn_is_failure(self):
++        result = self.classify(
++            [assistant("stop", 250), assistant("error")], rc=0
++        )
++        self.assertFalse(result["true_success"])
++        self.assertIn("final assistant message is an error", result["reason"])
++
++    def test_zero_token_stop_is_failure(self):
++        result = self.classify([assistant("stop", 0)], rc=0)
++        self.assertFalse(result["true_success"])
++        self.assertIn("zero tokens", result["reason"])
++
++    def test_stop_without_usage_is_failure(self):
++        result = self.classify([assistant("stop", 0, text="done")], rc=0)
++        self.assertFalse(result["true_success"])
++        self.assertIn("zero tokens", result["reason"])
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/opencode-free/ouc-user/README.md b/opencode-free/ouc-user/README.md
+index 7c87f54..2db9c81 100644
+--- a/opencode-free/ouc-user/README.md
++++ b/opencode-free/ouc-user/README.md
+@@ -131,7 +131,7 @@ exist on this host.
+ | `OUC_PROXY_HTTP_PORT` | `8080` | local HTTP proxy |
+ | `OUC_PROXY_SOCKS_PORT` | `40000` | WARP SOCKS port (unused when pinned) |
+ | `OUC_PSIPHON_SOCKS_PORT` | `9060` | Psiphon SOCKS port |
+-| `OUC_PSIPHON_REGIONS` | `US,CA` | ordered Psiphon regions |
++| `OUC_PSIPHON_REGIONS` | `US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE` | ordered Psiphon regions |
+ | `OUC_PSIPHON_START_WAIT` | `45` | per-region tunnel budget |
+ | `OUC_ROTATION_TIMEOUT` | `45` | whole rotation budget |
+ | `OUC_PSIPHON_BIN_SRC` | unset | install this binary instead of downloading |
+diff --git a/opencode-free/ouc-user/ouc b/opencode-free/ouc-user/ouc
+index b492a6a..e4f9a07 100755
+--- a/opencode-free/ouc-user/ouc
++++ b/opencode-free/ouc-user/ouc
+@@ -23,7 +23,7 @@ export OUC_DISABLE_KILL_SWITCH="${OUC_DISABLE_KILL_SWITCH:-1}"
+ export OUC_PIN="${OUC_PIN:-0}"
+ OUC_BIN_DIR="${OUC_BIN_DIR:-$HOME/.local/bin}"
+ export OUC_PSIPHON_BIN="${OUC_PSIPHON_BIN:-$OUC_BIN_DIR/psiphon-tunnel-core}"
+-export OUC_PSIPHON_REGIONS="${OUC_PSIPHON_REGIONS:-US,CA}"
++export OUC_PSIPHON_REGIONS="${OUC_PSIPHON_REGIONS:-US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE}"
+ export OUC_PSIPHON_START_WAIT="${OUC_PSIPHON_START_WAIT:-45}"
+ export OUC_ROTATION_TIMEOUT="${OUC_ROTATION_TIMEOUT:-45}"
+ export OUC_PROXY_HTTP_PORT="${OUC_PROXY_HTTP_PORT:-8080}"
+diff --git a/opencode-free/ouc-user/ouc-supervise-user.py b/opencode-free/ouc-user/ouc-supervise-user.py
+index 046dcb0..7b6e268 100755
+--- a/opencode-free/ouc-user/ouc-supervise-user.py
++++ b/opencode-free/ouc-user/ouc-supervise-user.py
+@@ -27,7 +27,7 @@ DEFAULTS = {
+     "OUC_DISABLE_KILL_SWITCH": "1",
+     "OUC_PIN": "0",
+     "OUC_PSIPHON_BIN": os.path.join(BIN_DIR, "psiphon-tunnel-core"),
+-    "OUC_PSIPHON_REGIONS": "US,CA",
++    "OUC_PSIPHON_REGIONS": "US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE",
+     "OUC_PSIPHON_START_WAIT": "45",
+     "OUC_ROTATION_TIMEOUT": "45",
+     "OUC_PROXY_HTTP_PORT": "8080",
+diff --git a/opencode-free/ouc-user/setup-ouc-user.sh b/opencode-free/ouc-user/setup-ouc-user.sh
+index 6f2a2d9..135669f 100755
+--- a/opencode-free/ouc-user/setup-ouc-user.sh
++++ b/opencode-free/ouc-user/setup-ouc-user.sh
+@@ -23,7 +23,7 @@
+ #   OUC_BIN_DIR                scripts and Psiphon (default ~/.local/bin)
+ #   OUC_STATE_DIR              runtime state (default ~/.local/state/opencode-unlimited)
+ #   OUC_PROXY_HTTP_PORT        local HTTP proxy port (default 8080)
+-#   OUC_PSIPHON_REGIONS        ordered regions (default US,CA)
++#   OUC_PSIPHON_REGIONS        ordered regions (default US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE)
+ #   OUC_PSIPHON_START_WAIT     per-region tunnel budget (default 45)
+ #   OUC_ROTATION_TIMEOUT       whole rotation budget (default 45)
+ #   OUC_PSIPHON_BIN_SRC        install this Psiphon binary instead of downloading
+diff --git a/package.json b/package.json
+index a510bff..abac36a 100644
+--- a/package.json
++++ b/package.json
+@@ -20,7 +20,8 @@
+     "check": "node --check opencode-free/lib.mjs && node --check opencode-free/bridge.mjs && bash -n start.sh && bash -n opencode-free/bootstrap.sh && bash -n opencode-free/startup-lib.sh && bash -n opencode-free/start-remote.sh && bash -n opencode-free/bridge-watchdog.sh && bash -n opencode-free/srvus-tunnel.sh && bash -n opencode-free/install.sh && bash -n opencode-free/package-codespace.sh && bash -n opencode-free/ouc-user/ouc && bash -n opencode-free/ouc-user/ouc-user-watchdog.sh && bash -n opencode-free/ouc-user/start-opencode-unlimited.sh && bash -n opencode-free/ouc-user/setup-ouc-user.sh && python3 -c \"compile(open('opencode-free/ouc-user/ouc-supervise-user.py').read(), 'opencode-free/ouc-user/ouc-supervise-user.py', 'exec')\" && node -e \"for (const file of ['.devcontainer/devcontainer.json','.devcontainer/empty-test/devcontainer.json']) JSON.parse(require('node:fs').readFileSync(file,'utf8'))\"",
+     "test": "node --test test/*.test.mjs",
+     "test:chaos": "node --test --test-concurrency=1 test/chaos/*.test.mjs",
+-    "test:all": "npm test && npm run test:chaos",
++    "test:soak": "python3 audit-evidence/test-soak-classify.py",
++    "test:all": "npm test && npm run test:chaos && npm run test:soak",
+     "test:pi": "node test/pi-tools.mjs",
+     "test:pi:remote": "node test/pi-tools.mjs --remote",
+     "test:remote": "node test/remote-smoke.mjs",
+diff --git a/test/startup.test.mjs b/test/startup.test.mjs
+index 8f34ef6..9ec5065 100644
+--- a/test/startup.test.mjs
++++ b/test/startup.test.mjs
+@@ -144,6 +144,7 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
+   assert.match(setup, /OUC_RISEUP_PROXY_SKIP_BUILD/);
+   assert.match(setup, /build\.sh/);
+   assert.match(launcher, /OUC_BACKEND_MODE:-psiphon/);
++  assert.match(launcher, /OUC_PSIPHON_REGIONS:-US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE/);
+   assert.match(launcher, /OUC_RISEUP_MODE="\$\{OUC_RISEUP_MODE:-proxy\}"/);
+   assert.match(launcher, /unset HTTP_PROXY HTTPS_PROXY ALL_PROXY/);
+   assert.match(launcher, /SOURCE="\$\{OUC_INSTALL_DIR:-\$\{OUC_SOURCE/);
+@@ -152,6 +153,7 @@ test("unprivileged OUC setup works without root and keeps Psiphon pinned", () =>
+   assert.match(supervisor, /BACKEND_PSIPHON/);
+   assert.match(supervisor, /active_socks_port=cfg\.psiphon_socks_port/);
+   assert.match(supervisor, /"OUC_RISEUP_MODE": "proxy"/);
++  assert.match(supervisor, /"OUC_PSIPHON_REGIONS": "US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE"/);
+   assert.match(watchdog, /ouc-supervise-user\.py/);
+   assert.match(start, /OUC_PROXY_HTTP_PORT/);
+   assert.match(patch, /EstablishTunnelTimeoutSeconds/);

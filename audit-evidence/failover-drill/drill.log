@@ -1,0 +1,149 @@
+2026-11-30T04:33:35Z drill start; real WARP untouched, fake warp-cli=/home/codespace/failover-drill/fake-warp
+2026-11-30T04:33:35Z regions=US,DE,NL,CA,GB,FR,JP,SG,CH,AT,SE state=/var/lib/opencode-unlimited/state.json
+
+--- status: initial ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac5:cbbe:154b::21f:d7   block: 2a09:bac5:cbbe:154b
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 17   blacklisted blocks: 16
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- egress via 127.0.0.1:8080 ---
+2a09:bac5:cbbe:154b::21f:d7
+2026-11-30T04:33:36Z drill A: auto escalation WARP -> Psiphon (simulated WARP rotation failure)
+2026-11-30T04:33:36Z hop(root): auto-warp-to-psiphon (--wait 180)
+  old block: 2a09:bac5:cbbe:154b
+  new block: 172.238.111.101/32
+  backend: psiphon, region DE (escalated from WARP: 1 failed WARP attempts (threshold 1))
+  ✓ rotated in 31.66s — resend your message
+2026-11-30T04:35:04Z hop(root): auto-warp-to-psiphon rc=0
+
+--- status: after-auto-psiphon ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 172.238.111.101   block: 172.238.111.101/32
+  · backend: Psiphon (NL next)   bridge -> socks5://127.0.0.1:9060   warp fails 1/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 18   blacklisted blocks: 17
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ✓ ipv6 pin: off — the psiphon exit is IPv4, so the pin is lifted for the duration of the fallback
+
+
+--- egress via 127.0.0.1:8080 ---
+172.238.111.101
+2026-11-30T04:35:08Z pi probe: psiphon
+{"assistant_error_messages":0,"assistant_messages":2,"assistant_with_usage":1,"error_text":"","final_stop_reason":"stop","pi_rc":0,"reason":"ok","stop_reasons":{"pending":1,"stop":1},"total_tokens":5252,"true_success":true}
+2026-11-30T04:35:10Z pi probe rc=0
+2026-11-30T04:35:10Z hop: restore-warp (--backend warp --wait 120)
+  old block: 2a09:bac5:cbbe:154b
+  new block: 2a09:bac5:cbbf:1541
+  ✓ rotated in 10.52s — resend your message
+2026-11-30T04:35:21Z hop: restore-warp rc=0
+
+--- status: after-restore-warp ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac5:cbbf:1541::21e:f7   block: 2a09:bac5:cbbf:1541
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 19   blacklisted blocks: 17
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- egress via 127.0.0.1:8080 ---
+2a09:bac5:cbbf:1541::21e:f7
+2026-11-30T04:35:22Z drill B: auto escalation Psiphon-exhausted -> Riseup (simulated exhaustion)
+2026-11-30T04:35:22Z hop(root): auto-exhausted-to-riseup (--wait 240)
+  old block: 2a09:bac5:cbbf:1541
+  new block: 163.172.20.107/32
+  backend: riseup, gateway vpn03-par.riseup.net (Paris) (escalated from WARP: 1 failed WARP attempts (threshold 1))
+  ✓ rotated in 8.97s — resend your message
+2026-11-30T04:36:34Z hop(root): auto-exhausted-to-riseup rc=0
+
+--- status: after-auto-riseup ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 163.172.20.107   block: 163.172.20.107/32
+  · backend: Riseup (vpn03-par.riseup.net, userspace proxy)   bridge -> socks5://127.0.0.1:9070   warp fails 1/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 20   blacklisted blocks: 18
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ✓ ipv6 pin: off — the riseup exit is IPv4, so the pin is lifted for the duration of the fallback
+
+
+--- egress via 127.0.0.1:8080 ---
+163.172.20.107
+2026-11-30T04:36:37Z pi probe: riseup
+{"assistant_error_messages":0,"assistant_messages":2,"assistant_with_usage":1,"error_text":"","final_stop_reason":"stop","pi_rc":0,"reason":"ok","stop_reasons":{"pending":1,"stop":1},"total_tokens":5228,"true_success":true}
+2026-11-30T04:36:40Z pi probe rc=0
+2026-11-30T04:36:40Z hop: restore-warp-final (--backend warp --wait 120)
+  old block: 2a09:bac5:cbbf:1541
+  new block: 2a09:bac5:cbb8:1d37
+  ✓ rotated in 5.44s — resend your message
+2026-11-30T04:36:46Z hop: restore-warp-final rc=0
+
+--- status: final ---
+
+  opencode-unlimited 2.7.3  (mode: portable)
+
+  ✓ supervisor: running (pid 18366)
+  ✓ warp tunnel: Status update: Connected
+  ✓ egress: 2a09:bac5:cbb8:1d37::2e9:101   block: 2a09:bac5:cbb8:1d37
+  · backend: WARP   bridge -> socks5://127.0.0.1:40000   warp fails 0/5
+  ✗ kill-switch: off (disabled at install time)
+  ✓ rotations: 21   blacklisted blocks: 18
+  ✓ resumes: 0   walls seen: 0
+  ✓ warp mode: proxy (no TUN) — SOCKS5 127.0.0.1:40000
+  ✓ http bridge: http://127.0.0.1:8080 (opencode uses it)
+  ! ipv6 pin: disabled (OUC_PIN=0)
+
+
+--- egress via 127.0.0.1:8080 ---
+2a09:bac5:cbb8:1d37::2e9:101
+
+--- escalation lines ---
+2026-11-30T03:19:37 INFO  rotation done in 2.6s via rotate-keys#1: 2a09:bac1:76e0:830 -> 2a09:bac1:7680:830
+2026-11-30T03:19:56 INFO  rotation done in 17.5s via psiphon@US (fallback backend): 2a09:bac1:7680:830 -> 173.230.157.136/32
+2026-11-30T03:20:02 INFO  rotation done in 3.79s via riseup@Paris (Riseup): 173.230.157.136/32 -> 51.159.198.48/32
+2026-11-30T03:20:09 INFO  rotation done in 2.44s via rotate-keys#1: 2a09:bac1:7680:830 -> 2a09:bac5:cbbf:3228
+2026-11-30T03:26:38 INFO  rotation done in 2.7s via rotate-keys#1: 2a09:bac5:cbbf:3228 -> 2a09:bac5:cbbf:3705
+2026-11-30T03:32:55 INFO  rotation done in 2.74s via rotate-keys#1: 2a09:bac5:cbbf:3705 -> 2a09:bac5:cbbb:3705
+2026-11-30T03:40:45 INFO  rotation done in 2.55s via rotate-keys#1: 2a09:bac5:cbbb:3705 -> 2a09:bac1:76a0:830
+2026-11-30T03:50:12 INFO  rotation done in 2.74s via rotate-keys#1: 2a09:bac1:76a0:830 -> 2a09:bac1:76c0:830
+2026-11-30T03:51:17 INFO  rotation done in 2.47s via rotate-keys#1: 2a09:bac1:76c0:830 -> 2a09:bac5:cbbd:3705
+2026-11-30T03:58:26 INFO  rotation done in 7.73s via rotate-keys#3: 2a09:bac5:cbbd:3705 -> 2a09:bac5:cbb9:119
+2026-11-30T04:09:40 INFO  rotation done in 23.07s via re-register#1: 2a09:bac5:cbb9:119 -> 2a09:bac5:cbbc:3228
+2026-11-30T04:16:28 INFO  rotation done in 22.66s via re-register#1: 2a09:bac5:cbbc:3228 -> 2a09:bac5:cbbb:3228
+2026-11-30T04:21:25 INFO  rotation done in 7.66s via rotate-keys#3: 2a09:bac5:cbbb:3228 -> 2a09:bac5:cbb8:3228
+2026-11-30T04:31:46 INFO  rotation done in 5.1s via rotate-keys#2: 2a09:bac5:cbb8:3228 -> 2a09:bac5:cbb9:3705
+2026-11-30T04:32:22 INFO  rotation done in 31.68s via re-register#1: 2a09:bac5:cbb9:3705 -> 2a09:bac5:cbba:3228
+2026-11-30T04:32:34 INFO  rotation done in 9.95s via rotate-keys#4: 2a09:bac5:cbba:3228 -> 2a09:bac5:cbbc:3705
+2026-11-30T04:32:46 INFO  rotation done in 8.49s via rotate-keys#3: 2a09:bac5:cbbc:3705 -> 2a09:bac5:cbbe:154b
+2026-11-30T04:35:21 INFO  rotation done in 10.52s via rotate-keys#4: 2a09:bac5:cbbe:154b -> 2a09:bac5:cbbf:1541
+2026-11-30T04:36:46 INFO  rotation done in 5.44s via rotate-keys#2: 2a09:bac5:cbbf:1541 -> 2a09:bac5:cbb8:1d37
+2026-11-30T04:36:47Z drill complete: /home/codespace/failover-drill/drill.log
