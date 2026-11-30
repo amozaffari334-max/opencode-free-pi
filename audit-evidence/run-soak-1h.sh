@@ -4,7 +4,8 @@
 # bridge must be running. This script never writes tokens or private keys.
 set -u
 
-REPO="${SOAK_REPO:-$HOME/opencode-free-pi}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="${SOAK_REPO:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 ROOT="${SOAK_ROOT:-$HOME/soak-1h}"
 DURATION="${SOAK_SECONDS:-3600}"
 WORKERS="${SOAK_WORKERS:-2}"
