@@ -214,8 +214,8 @@ There was no blackout. The longest gap between successes was **381 s** after the
 
 The two unfinished task units were:
 
-- **w1 t24** — the sitemap/footer task. Two attempts, both ended in a final assistant error; the deadline stopped a third.
-- **w2 t23** — the about-page task. One attempt timed out at 420 s and the deadline stopped the retry.
+- **w1 t24** — the sitemap/footer task. Two attempts, both ended in a final assistant error; the deadline prevented a third.
+- **w2 t23** — the about-page task. One attempt timed out at 420 s and the deadline prevented another retry.
 
 Six of the seven retried task units recovered on a later attempt. The one that did not (w1 t24) consumed 344,212 tokens across two failed attempts and still did not complete.
 
@@ -348,7 +348,7 @@ The honest comparison is: **the corrected harness gives a much better WARP-prima
 
 1. **The timed hour never exercised the fallbacks.** 58/58 attempts used WARP. The ladder is proven only by preflight and the controlled drill. This is the largest limitation of the report.
 2. **The drill's Psiphon exhaustion was simulated.** The Riseup gateway was real; the "all regions visited" condition was written into state, not earned by cycling 11 live regions.
-3. **Two task units were unfinished.** The deadline stopped a third attempt on the sitemap task and a retry on the about-page task. The run completed 47/49 units, not 49/49.
+3. **Two task units were unfinished.** The deadline prevented a third attempt on the sitemap task and another retry on the about-page task. The run completed 47/49 units, not 49/49.
 4. **Three 420 s timeouts and eight partial error turns.** Eleven failures cost 1.35 M tokens (21.6% of the run). The biggest single waste was a 322,865-token attempt that ended in a final error.
 5. **Retry duplication is possible.** One final-error turn contained a completion-style answer. Re-running it may duplicate work; the classifier accepts that cost to avoid false success.
 6. **The egress column is unusable in this bundle.** `soak-events.jsonl` records `ip=2` for every attempt because the run used a pre-fix IPv4-only regex. Backend names come from `ouc status`, and rotation deltas are unaffected. The fix is committed in `soak.sh` at `30736db`.
@@ -386,7 +386,7 @@ The honest comparison is: **the corrected harness gives a much better WARP-prima
 ```bash
 git clone https://github.com/amozaffari334-max/opencode-free-pi.git
 cd opencode-free-pi
-git checkout 30736db   # includes 06d5e66 and the analyzer
+git checkout 4388aad   # includes the classifier, analyzer, and corrected drill
 python3 audit-evidence/test-soak-classify.py
 npm test
 npm run test:chaos
