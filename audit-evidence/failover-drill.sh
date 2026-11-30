@@ -66,6 +66,20 @@ hop() {
   return "$rc"
 }
 
+# An unprivileged `ouc hop` only drops a request for the root supervisor, so
+# env overrides would be ignored. Run the simulated-failure hops directly as
+# root; the tunnel work is the same code path the supervisor uses.
+hop_root() {
+  local label="$1"; shift
+  local rc
+  log "hop(root): $label ($*)"
+  sudo -n env OUC_WARP_BIN="$FAKE" OUC_WARP_FALLBACK_THRESHOLD=1 \
+    OUC_BACKEND_MODE=auto timeout 300 ouc hop "$@" >>"$LOG" 2>&1
+  rc=$?
+  log "hop(root): $label rc=$rc"
+  return "$rc"
+}
+
 cat >"$FAKE" <<'SH'
 #!/usr/bin/env sh
 # Simulated broken WARP CLI for the failover drill only. The real warp-cli
@@ -81,8 +95,7 @@ status "initial"
 
 # ---------------------------------------------------------- 1. WARP -> Psiphon
 log "drill A: auto escalation WARP -> Psiphon (simulated WARP rotation failure)"
-OUC_WARP_BIN="$FAKE" OUC_WARP_FALLBACK_THRESHOLD=1 \
-  hop "auto-warp-to-psiphon" --wait 180 || true
+hop_root "auto-warp-to-psiphon" --wait 180 || true
 status "after-auto-psiphon"
 probe "psiphon"
 
@@ -109,12 +122,11 @@ with open(path, "w") as fh:
     json.dump(state, fh, indent=2, sort_keys=True)
 print("marked visited:", state["psiphon_cycle_visited"])
 PY
-if ! python3 "$OUT/mark-exhausted.py" "$STATE" "$REGIONS"; then
-  sudo -n python3 "$OUT/mark-exhausted.py" "$STATE" "$REGIONS"
+if ! sudo -n python3 "$OUT/mark-exhausted.py" "$STATE" "$REGIONS"; then
+  python3 "$OUT/mark-exhausted.py" "$STATE" "$REGIONS"
 fi
 
-OUC_WARP_BIN="$FAKE" OUC_WARP_FALLBACK_THRESHOLD=1 \
-  hop "auto-exhausted-to-riseup" --wait 240 || true
+hop_root "auto-exhausted-to-riseup" --wait 240 || true
 status "after-auto-riseup"
 probe "riseup"
 
