@@ -26,6 +26,7 @@ def classify(path: str, pi_rc: int) -> dict:
     stop_reasons = {}
     last_stop = ""
     error_text = ""
+    seen = set()
 
     try:
         fh = open(path, encoding="utf-8", errors="replace")
@@ -54,13 +55,25 @@ def classify(path: str, pi_rc: int) -> dict:
             message = data.get("message") if isinstance(data, dict) else None
             if not isinstance(message, dict) or message.get("role") != "assistant":
                 continue
-            assistant_messages += 1
             usage = message.get("usage")
-            if isinstance(usage, dict):
-                message_total = int(usage.get("totalTokens") or 0)
-                total_tokens += message_total
-                if message_total > 0:
-                    assistant_with_usage += 1
+            message_total = int(usage.get("totalTokens") or 0) if isinstance(usage, dict) else 0
+            # Pi's JSONL stream repeats the same assistant turn in message_end
+            # and turn_end. Count each turn once; otherwise tokens and error
+            # counts are doubled.
+            key = (
+                message.get("responseId") or "",
+                message.get("timestamp") or "",
+                str(message.get("stopReason") or ""),
+                message_total,
+                len(message.get("content") or []),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            assistant_messages += 1
+            total_tokens += message_total
+            if message_total > 0:
+                assistant_with_usage += 1
             stop = str(message.get("stopReason") or "")
             last_stop = stop
             if stop:

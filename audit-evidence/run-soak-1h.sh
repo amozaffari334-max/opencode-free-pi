@@ -59,7 +59,7 @@ for pair in \
   "$STATE/supervisor.log:supervisor.log" \
   "$STATE/psiphon/psiphon.log:psiphon.log" \
   "$STATE/bridge-events.jsonl:bridge-events.jsonl" \
-  "$STATE/bridge.log:bridge.log" \
+  "$STATE/bridge.log:ouc-bridge.log" \
   "$AGENT/opencode-free-bridge.log:bridge.log" \
   "$AGENT/opencode-free-watchdog.log:bridge-watchdog.log" \
   "$AGENT/opencode-free-startup.log:startup.log"; do

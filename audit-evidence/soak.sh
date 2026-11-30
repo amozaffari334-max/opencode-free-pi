@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Two-hour real-world soak: Pi -> opencode-free-pi bridge -> OUC Psiphon proxy.
-# Each attempt is one `pi -p --mode json` coding task. On a 429 the harness
-# waits out the bridge's 30s rotation cooldown and retries the same task.
+# Real-world soak: Pi -> opencode-free-pi bridge -> OUC WARP/Psiphon/Riseup
+# ladder. Each attempt is one `pi -p --mode json` coding task. On a 429 the
+# harness waits out the bridge's 30s rotation cooldown and retries the same
+# task; zero-token/error-only turns are retried too. The classifier, not Pi's
+# exit code, decides whether an attempt succeeded.
 set -u
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -124,7 +126,9 @@ worker_loop() {
     while [ "$attempt" -lt 4 ] && [ "$(date +%s)" -lt "$DEADLINE" ]; do
       run_task "$worker" "$idx" "$attempt"; ok=$?
       [ "$ok" -eq 0 ] && break
-      if grep -qiE 'free usage limit|rate.?limit|429' "$ROOT/err-w${worker}-t${idx}-a${attempt}.log" 2>/dev/null; then
+      if grep -qiE 'free usage limit|rate.?limit|429' \
+          "$ROOT/err-w${worker}-t${idx}-a${attempt}.log" \
+          "$ROOT/out-w${worker}-t${idx}-a${attempt}.jsonl" 2>/dev/null; then
         log "w=$worker t=$idx a=$attempt rate-limited; waiting 45s for the rotation cooldown"
         sleep 45
       else

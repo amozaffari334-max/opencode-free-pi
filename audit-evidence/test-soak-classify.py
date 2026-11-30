@@ -65,6 +65,17 @@ class ClassifierTest(unittest.TestCase):
         self.assertEqual(result["total_tokens"], 350)
         self.assertEqual(result["final_stop_reason"], "stop")
 
+    def test_message_end_and_turn_end_are_counted_once(self):
+        turn = assistant("stop", 250)
+        turn["message"]["responseId"] = "resp-1"
+        turn["message"]["timestamp"] = 123
+        duplicate = json.loads(json.dumps(turn))
+        duplicate["type"] = "turn_end"
+        result = self.classify([turn, duplicate], rc=0)
+        self.assertTrue(result["true_success"])
+        self.assertEqual(result["assistant_messages"], 1)
+        self.assertEqual(result["total_tokens"], 250)
+
     def test_nonzero_pi_exit_is_failure_even_with_usage(self):
         result = self.classify([assistant("stop", 250)], rc=1)
         self.assertFalse(result["true_success"])
