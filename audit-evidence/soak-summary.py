@@ -260,6 +260,9 @@ def main():
     )
     summary["by_worker"] = dict(Counter(str(e.get("worker")) for e in events))
     summary["by_model"] = dict(Counter(str(e.get("model")) for e in events))
+    summary["by_backend"] = dict(Counter(
+        str(e.get("backend") or "unknown") for e in events
+    ))
     summary["failure_reasons"] = dict(Counter(
         str(e.get("failure_reason") or "unknown")
         for i, e in enumerate(events) if not true_success(i, e)
@@ -287,6 +290,7 @@ def main():
             "rot_before": event.get("rot_before"),
             "rot_after": event.get("rot_after"),
             "egress": event.get("egress"),
+            "backend": event.get("backend", ""),
             "tokens": int(usage.get("totalTokens") or 0),
             "input": int(usage.get("input") or 0),
             "output": int(usage.get("output") or 0),

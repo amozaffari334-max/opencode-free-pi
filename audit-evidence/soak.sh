@@ -44,6 +44,9 @@ rotations() {
 egress() {
   ouc status 2>/dev/null | sed -n 's/.*egress: \([0-9][0-9.]*\).*/\1/p' | head -1
 }
+backend_name() {
+  ouc status 2>/dev/null | sed -n 's/.*backend: \([^ ]*\).*/\1/p' | head -1
+}
 
 run_task() {
   local worker=$1 idx=$2 attempt=$3
@@ -51,7 +54,7 @@ run_task() {
   local task="${TASKS[$(( (idx + worker * 3) % ${#TASKS[@]} ))]}"
   local out="$ROOT/out-w${worker}-t${idx}-a${attempt}.jsonl"
   local err="$ROOT/err-w${worker}-t${idx}-a${attempt}.log"
-  local start end rc rot_before rot_after ip usage rate timeout_flag
+  local start end rc rot_before rot_after ip backend usage rate timeout_flag
   local classification class_rc true_ok
   start=$(date +%s%3N)
   rot_before=$(rotations); rot_before=${rot_before:-0}
@@ -62,6 +65,7 @@ run_task() {
   end=$(date +%s%3N)
   rot_after=$(rotations); rot_after=${rot_after:-0}
   ip=$(egress)
+  backend=$(backend_name); backend=${backend:-unknown}
   usage=$(python3 - "$out" <<'PY'
 import json, sys
 best = {}
@@ -102,8 +106,9 @@ PY
     --attempt "$attempt" --rc "$rc" --classification "$classification" \
     --wall-ms "$((end-start))" \
     --rot-before "$rot_before" --rot-after "$rot_after" --egress "$ip" \
+    --backend "$backend" \
     --rate-limit "$rate" --timeout "$timeout_flag" --usage "$usage" --model "$MODEL"
-  log "w=$worker t=$idx a=$attempt pi_rc=$rc true=$true_ok wall=$(( (end-start)/1000 ))s rot=${rot_before}->${rot_after} rate=$rate ip=$ip"
+  log "w=$worker t=$idx a=$attempt pi_rc=$rc true=$true_ok wall=$(( (end-start)/1000 ))s rot=${rot_before}->${rot_after} backend=$backend rate=$rate ip=$ip"
   # Keep failed output for evidence. Successful JSONL can be large; the
   # record already has the usage.
   [ "$true_ok" -eq 1 ] && rm -f "$out"

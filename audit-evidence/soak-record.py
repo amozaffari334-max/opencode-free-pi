@@ -17,6 +17,7 @@ parser.add_argument("--wall-ms", type=int, required=True)
 parser.add_argument("--rot-before", type=int, default=0)
 parser.add_argument("--rot-after", type=int, default=0)
 parser.add_argument("--egress", default="")
+parser.add_argument("--backend", default="")
 parser.add_argument("--rate-limit", type=int, default=0)
 parser.add_argument("--timeout", type=int, default=0)
 parser.add_argument("--usage", default="{}")
@@ -49,6 +50,7 @@ record = {
     "rot_before": args.rot_before,
     "rot_after": args.rot_after,
     "egress": args.egress,
+    "backend": args.backend,
     "rate_limit": bool(args.rate_limit),
     "timeout": bool(args.timeout),
     "usage": usage,
