@@ -497,12 +497,33 @@ generic `<tool_call>` blocks and converts them to standard OpenAI `tool_calls`:
 </｜DSML｜ calls>
 ```
 
-The same recovery applies to streamed and non-streamed responses. Multiple
-calls are supported, raw line breaks inside argument JSON are repaired, and
-only names that Pi actually offered are accepted; unknown XML tool names remain
-normal text. Recovered calls are logged with `via=xml`. The system prompt
-explicitly forbids XML/DSML output so recovery is a safety net, not the normal
-path.
+DeepSeek may also separate and double the namespace pipes. The bridge accepts
+one or two ASCII or full-width pipes on each side, including the form observed
+in real Nod sessions:
+
+```xml
+<| | DSML | | invoke name="nod_browser">
+<| | DSML | | parameter name="action" string="true">share_screenshot</| | DSML | | parameter>
+<| | DSML | | parameter name="name" string="true">duck-ai</| | DSML | | parameter>
+</| | DSML | | invoke>
+```
+
+Here the invoke attribute identifies `nod_browser`, while the `name` parameter
+is preserved as the tool argument `"duck-ai"`. A redundant `name` parameter
+whose value exactly repeats the invoke's tool name is still treated as metadata.
+
+The same recovery applies to streamed and non-streamed responses, including
+native markup incorrectly wrapped in a JSON `final.text` value or an XML/HTML
+markdown fence. Multiple calls are supported, raw line breaks inside argument
+JSON are repaired, and only names that Pi actually offered are accepted.
+Whole-response native calls are executable; calls embedded in surrounding prose
+are never mined. Unknown or incomplete vendor markup is suppressed and retried
+rather than displayed as assistant text. Potential XML suffixes stay buffered
+until the complete response is classified, so split tags cannot leak through
+SSE content frames. Recovered calls are logged with `via=xml`.
+
+The system prompt explicitly forbids XML/DSML output. Recovery is a compatibility
+and safety net, not the normal response path.
 
 ## Commands
 
@@ -1133,6 +1154,10 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
   forward it to OpenCode.
 - Prompts, tool arguments, and tool results are not logged. Debug mode adds
   response previews and reasoning/variant details, not full transcripts.
+- XML/DSML recovery authorizes only a whole-response invocation of a tool that
+  the client declared. A complete call embedded in prose is suppressed rather
+  than executed, and unavailable or truncated vendor markup is never returned
+  as assistant content.
 - System/developer messages, tool definitions, conversation turns, tool
   results, and response-format schemas are escaped before they are inserted
   into the bridge prompt. Text such as `</pi_conversation>` or
@@ -1145,14 +1170,18 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 ## Limitations
 
-- Reasoning and final-answer text stream live through SSE. A `final` envelope
-  streams its decoded `text` as it arrives. A `tool_call`/`tool_calls` envelope
-  remains fully buffered until the JSON is complete, because partial tool
-  arguments must never be mistaken for answer text. Plain-text (non-envelope)
-  model responses also fall back to a single buffered answer.
+- Reasoning and ordinary final-answer text stream live through SSE. A
+  `tool_call`/`tool_calls` envelope remains fully buffered until the JSON is
+  complete, because partial tool arguments must never be mistaken for answer
+  text. Plain-text (non-envelope) responses are also buffered. Within a final
+  answer, a suffix beginning with `<` and an optional leading XML/HTML fence are
+  held until authoritative parsing rules out native tool markup; harmless HTML
+  or comparison text is then released unchanged.
 - Streaming is a preview of the authoritative parsed answer. If a malformed
-  response mixes already-streamed final text with a tool call, the bridge ends
-  the stream with a `malformed_response` error instead of appending tool data.
+  response mixes already-streamed prose with a tool call, the bridge ends the
+  stream with a `malformed_response` error instead of appending tool data.
+  Stop sequences are evaluated across held-markup boundaries before bytes are
+  emitted.
 - OpenCode sessions are stateless here: one fresh session per Pi request, deleted
   afterward. Pi owns all conversation state.
 - The built-in `build` agent is required. OpenCode's free-tier gate rejects
@@ -1172,6 +1201,12 @@ Set `OPENCODE_FREE_DEBUG=1` before starting Pi for reasoning/variant details.
 
 ## Verified tests
 
+For 2.11.6, `npm run check` and `npm run test:all` pass on Node.js 24.21.0:
+96/96 regular tests, 15/15 chaos tests, and 8/8 soak-classifier tests. The DSML
+regression was also exercised through a live Nod → bridge → OpenCode → Chromium
+flow: `deepseek-v4.1-flash-free` visited `duck.ai`, called `nod_browser`, and
+returned a PNG attachment without exposing tool markup as assistant content.
+
 Tool-call tests were run on 2026-11-21. Thinking-level, XML/DSML recovery,
 zero-touch discovery, fixed-thinking aliases, startup gating, 95% compaction,
 overflow mapping, and reasoning passthrough with live SSE were repeated on
@@ -1185,7 +1220,7 @@ SDK and persistence tests were run on 2026-11-27 against bridge 2.4.0.
 $ KEY=$(cat ~/.pi/agent/opencode-free-api-key)
 $ curl -s http://127.0.0.1:8787/health \
     -H "Authorization: Bearer $KEY"
-{"ok":true,"bridge":"opencode-free","version":"2.11.2","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"sessions":0,"uptimeSeconds":42,"memory":{"rssBytes":67420160,"heapUsedBytes":14523392},"limits":{"maxResponseChars":8388608,"maxEventFrameChars":16842752,"maxBodyBytes":26214400,"maxBodyDepth":256},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
+{"ok":true,"bridge":"opencode-free","version":"2.11.6","opencode":true,"serviceUrl":"http://127.0.0.1:49374","bind":"127.0.0.1:8787","startup":{"complete":true,"state":"ready"},"sessions":0,"uptimeSeconds":42,"memory":{"rssBytes":67420160,"heapUsedBytes":14523392},"limits":{"maxResponseChars":8388608,"maxEventFrameChars":16842752,"maxBodyBytes":26214400,"maxBodyDepth":256},"authRequired":true,"rateLimit":{"egressProxy":"http://127.0.0.1:8080","rotateOn429":true}}
 
 $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/health
 401
@@ -1201,11 +1236,12 @@ Both official SDKs passed through the public srv.us tunnel against bridge
 (7 checks). The checks covered `models.list`, `models.retrieve`, non-streaming
 chat, streaming with usage, standard `tool_calls`, JSON mode, and
 `AuthenticationError` on a wrong key. `npm run test:remote` passed 32/32.
-`npm test` passes 88/88, including mock-OpenCode integration tests that prove a
-free-tier `429` triggers one `ouc hop`, a fresh session, and a successful retry,
-then returns `429` with `Retry-After` during the rotation cooldown. `npm run
-test:chaos` adds 13/13 resilience scenarios: slow-reader backpressure, a
-~100K-token compaction, fuzzed requests, prompt injection, truncated envelopes,
+The current `npm test` suite passes 96/96, including mock-OpenCode integration
+tests that prove a free-tier `429` triggers one `ouc hop`, a fresh session, and
+a successful retry, then returns `429` with `Retry-After` during the rotation
+cooldown. `npm run test:chaos` adds 15/15 resilience scenarios:
+slow-reader backpressure, a ~100K-token compaction, fuzzed requests, prompt
+injection, truncated envelopes,
 response-size caps, `SIGKILL` recovery, upstream hang/drop, tunnel-child
 reconnect, 429 cooldown, OpenCode shutdown, and client disconnects. The full
 scenario matrix, recovery timings, memory measurements, and fixes are in
@@ -1435,11 +1471,14 @@ not set
 │   ├── package-codespace.sh  Builds the self-contained zip
 │   └── srvus-tunnel.sh  Reconnecting srv.us tunnel supervisor
 └── test/
-    ├── lib.test.mjs    Dependency-free unit tests for model filtering, thinking, and parsing
-    ├── bridge.test.mjs Mock-OpenCode integration test for 429 rotation/retry
-    ├── zero-touch.test.mjs Mock llama.cpp discovery, /props, and XML tool-call recovery
-    ├── chaos/          Quota-free resilience/chaos scenarios (backpressure, fuzz, kill -9)
-    └── remote-smoke.mjs  Live tunnel/auth/routing smoke test (not part of npm test)
+    ├── lib.test.mjs       Unit tests for model filtering, thinking, JSON, and XML/DSML parsing
+    ├── bridge.test.mjs    Mock-OpenCode integration tests for routing, retries, and compaction
+    ├── streaming.test.mjs SSE timing, backpressure, stop, and no-markup-leak regressions
+    ├── startup.test.mjs   Version, bootstrap, watchdog, packaging, and CI invariants
+    ├── watchdog.test.mjs  Supervisor adoption, conflict, restart, and backoff tests
+    ├── zero-touch.test.mjs Mock llama.cpp discovery, `/props`, and XML tool-call recovery
+    ├── chaos/             Quota-free resilience scenarios (backpressure, fuzz, kill -9)
+    └── remote-smoke.mjs   Live tunnel/auth/routing smoke test (not part of `npm test`)
 ```
 
 The bridge uses only Node.js built-ins (`node:http`, `node:fs`, `node:crypto`,

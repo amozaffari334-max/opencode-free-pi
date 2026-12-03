@@ -1,6 +1,6 @@
 {
   "name": "opencode-free-pi",
-  "version": "2.11.5",
+  "version": "2.11.6",
   "private": true,
   "description": "OpenCode Zen free models for Pi Coding Agent through a dependency-free local bridge",
   "type": "module",

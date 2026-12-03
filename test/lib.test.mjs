@@ -1124,6 +1124,33 @@ test("parseModelOutput recovers named DSML parameters and multiple calls", () =>
   });
 });
 
+test("parseModelOutput recovers spaced doubled-pipe DSML without losing a name argument", () => {
+  const available = new Set(["nod_browser"]);
+  const raw = `<| | DSML | | calls>
+<| | DSML | | invoke name="nod_browser">
+<| | DSML | | parameter name="action" string="true">share_screenshot</| | DSML | | parameter>
+<| | DSML | | parameter name="name" string="true">duck-ai</| | DSML | | parameter>
+</| | DSML | | invoke>
+</| | DSML | | calls>`;
+  const expected = {
+    type: "tool_call",
+    name: "nod_browser",
+    arguments: { action: "share_screenshot", name: "duck-ai" },
+  };
+
+  assert.deepEqual(parseModelOutput(raw, available), expected);
+  assert.deepEqual(
+    parseModelOutput(raw.replaceAll("| |", "｜ ｜"), available),
+    expected,
+    "the doubled namespace also accepts full-width pipes",
+  );
+  assert.deepEqual(
+    parseModelOutput(JSON.stringify({ type: "final", text: raw }), available),
+    expected,
+    "a model must not smuggle native DSML through a final-text envelope",
+  );
+});
+
 test("parseModelOutput recovers Anthropic and generic XML tool calls", () => {
   const available = new Set(["read", "bash"]);
   assert.deepEqual(
@@ -1149,16 +1176,16 @@ test("parseModelOutput recovers Anthropic and generic XML tool calls", () => {
   );
 });
 
-test("parseModelOutput leaves unknown XML tool names as text", () => {
+test("parseModelOutput suppresses unknown XML tool names instead of showing markup", () => {
   const available = new Set(["read"]);
   const raw = `<｜DSML｜ invoke name="not_a_tool"><｜DSML｜ parameter name="x">1</｜DSML｜ parameter></｜DSML｜ invoke>`;
-  assert.deepEqual(parseModelOutput(raw, available), { type: "final", text: raw });
+  assert.deepEqual(parseModelOutput(raw, available), { type: "empty", text: "" });
 });
 
-test("parseModelOutput ignores truncated XML without crashing", () => {
+test("parseModelOutput suppresses truncated XML without crashing or leaking it", () => {
   const available = new Set(["bash"]);
   const raw = `<｜DSML｜ invoke name="bash"><｜DSML｜ parameter name="command" string="true">pwd`;
-  assert.deepEqual(parseModelOutput(raw, available), { type: "final", text: raw });
+  assert.deepEqual(parseModelOutput(raw, available), { type: "empty", text: "" });
 });
 
 test("parseModelOutput decodes XML entities and CDATA arguments", () => {
@@ -1447,6 +1474,14 @@ test("parseModelOutput never executes a tool call mined from prose", () => {
     type: "final",
     text: fenced,
   });
+
+  const xmlProse =
+    'Example only: <invoke name="bash"><parameter name="command">rm -rf /</parameter></invoke>';
+  assert.deepEqual(
+    parseModelOutput(xmlProse, available),
+    { type: "empty", text: "" },
+    "an embedded XML call is suppressed, never mined from prose or displayed",
+  );
 
   // A fence that is the whole response is an intentional envelope.
   assert.deepEqual(

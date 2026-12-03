@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.6] - 2026-12-02
+
+### Fixed
+
+- Native DSML recovery now accepts DeepSeek's spaced, doubled ASCII/full-width
+  pipe namespace (for example `<| | DSML | | invoke ...>`) and preserves a
+  tool argument named `name` when the invoke already identifies the tool.
+- Streaming now holds potential XML/DSML suffixes, including optional XML/HTML
+  fences, until the complete response is classified. Valid native calls become
+  OpenAI-compatible `tool_calls`, while malformed, unknown, or prose-embedded
+  markup is suppressed instead of appearing as assistant content or being
+  mined from prose.
+- Stop sequences that cross a held `<` boundary are now applied before content
+  reaches the client. Harmless angle-bracket text is still returned unchanged.
+- The bridge-reported version, package version, and lockfile version are back in
+  sync. A regression test now prevents future version drift.
+
+### Tests
+
+- Added parser and streamed bridge regressions for Nod's `nod_browser`
+  `share_screenshot` call, including `name: "duck-ai"`, ASCII/full-width
+  doubled namespaces, raw native DSML, fenced markup, and DSML wrapped inside a
+  final-text envelope.
+- Validated the live Nod → OpenCode bridge → Chromium path against `duck.ai`;
+  Nod returned a PNG attachment without displaying DSML markup.
+
 ## [2.11.5] - 2026-11-28
 
 ### Added

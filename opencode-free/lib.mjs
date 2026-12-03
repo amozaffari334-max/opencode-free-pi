@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const BRIDGE_VERSION = "2.11.3";
+export const BRIDGE_VERSION = "2.11.6";
 /** The bridge is loopback-only by default. */
 export const BRIDGE_HOST = "127.0.0.1";
 /** Address the bridge binds to. Override only behind a firewall or tunnel. */
@@ -1307,9 +1307,29 @@ function extractLeadingJsonFragment(text) {
  * returns calls whose tool name is available to Pi, so ordinary prose that
  * happens to contain XML is left alone.
  */
-const XML_NAMESPACE = String.raw`(?:[｜|]\s*DSML\s*[｜|]|DSML|antml:)`;
+// DeepSeek has emitted both the documented single-pipe namespace and a
+// doubled, whitespace-separated spelling such as `| | DSML | |`. Accept one
+// or two ASCII/full-width pipes on each side, but no unbounded punctuation, so
+// the recovery grammar stays narrower than arbitrary XML prose.
+const DSML_PIPE_PAIR = String.raw`[｜|](?:\s*[｜|])?`;
+const DSML_NAMESPACE = String.raw`(?:${DSML_PIPE_PAIR}\s*DSML\s*${DSML_PIPE_PAIR}|DSML)`;
+const XML_NAMESPACE = String.raw`(?:${DSML_NAMESPACE}|antml:)`;
 const XML_OPEN = String.raw`<\s*(?:${XML_NAMESPACE}\s*)?`;
 const XML_CLOSE = String.raw`<\s*\/\s*(?:${XML_NAMESPACE}\s*)?`;
+const XML_TOOL_TAG = String.raw`(?:calls|invoke|tool_call|function_calls|function_call)`;
+
+function startsWithNativeToolMarkup(value) {
+  const pattern = new RegExp(
+    String.raw`^\s*(?:\`\`\`(?:xml|html)?\s*)?${XML_OPEN}${XML_TOOL_TAG}\b`,
+    "i",
+  );
+  return pattern.test(String(value ?? ""));
+}
+
+function containsNamespacedToolMarkup(value) {
+  const namespacedOpen = String.raw`<\s*(?:${XML_NAMESPACE}\s*)${XML_TOOL_TAG}\b`;
+  return new RegExp(namespacedOpen, "i").test(String(value ?? ""));
+}
 
 function decodeXmlEntities(value) {
   return String(value)
@@ -1378,7 +1398,19 @@ function parseInvokeBlock(attributeText, body, availableToolNames) {
     ).trim();
     if (!key) continue;
     if (/^(?:name|tool|tool_name)$/i.test(key)) {
-      if (!name) name = String(parseXmlValue(match[2], parameterAttributes.string)).trim();
+      const value = parseXmlValue(match[2], parameterAttributes.string);
+      if (!name) {
+        name = String(value).trim();
+        continue;
+      }
+      // `tool` and `tool_name` are unambiguously metadata. A `name`
+      // parameter is different: tools such as nod_browser legitimately expose
+      // it as an argument. Ignore it only when it exactly repeats the invoke's
+      // tool declaration (a redundant form emitted by some DeepSeek models).
+      if (!/^name$/i.test(key) || String(value).trim() === String(name).trim()) {
+        continue;
+      }
+      args[key] = value;
       continue;
     }
     if (/^(?:arguments|args|input|parameters)$/i.test(key)) {
@@ -1516,6 +1548,30 @@ export function parseXmlToolCalls(text, availableToolNames = new Set()) {
 }
 
 /**
+ * Interpret native tool markup only when it is the response itself. Complete
+ * calls embedded in prose are suppressed rather than executed, and malformed
+ * namespaced markup is treated as an empty protocol response so callers can
+ * retry without ever presenting DSML as assistant content.
+ */
+function recoverNativeToolMarkup(text, availableToolNames) {
+  const raw = String(text ?? "");
+  const calls = parseXmlToolCalls(raw, availableToolNames);
+  if (startsWithNativeToolMarkup(raw)) {
+    if (calls.length === 1) return { type: "tool_call", ...calls[0] };
+    if (calls.length > 1) return { type: "tool_calls", calls };
+    return { type: "empty", text: "" };
+  }
+
+  // Never mine an executable call out of surrounding prose. Also never show a
+  // malformed DSML/antml block as prose: unlike generic XML, its namespace is
+  // an explicit vendor tool protocol marker.
+  if (calls.length > 0 || containsNamespacedToolMarkup(raw)) {
+    return { type: "empty", text: "" };
+  }
+  return null;
+}
+
+/**
  * Parse the model's response. Returns one of:
  *   { type: "final", text }
  *   { type: "tool_call", name, arguments }
@@ -1553,7 +1609,11 @@ export function parseModelOutput(text, availableToolNames = new Set()) {
 
   for (const candidate of candidates) {
     const parsed = tryParseJson(candidate.text);
-    const normalized = normalizeParsed(parsed, availableToolNames);
+    let normalized = normalizeParsed(parsed, availableToolNames);
+    if (normalized?.type === "final") {
+      normalized =
+        recoverNativeToolMarkup(normalized.text, availableToolNames) || normalized;
+    }
     if (normalized) {
       if (isToolResult(normalized) && !candidate.authoritative) continue;
       if (normalized.type === "final" && !String(normalized.text).trim()) {
@@ -1597,12 +1657,11 @@ export function parseModelOutput(text, availableToolNames = new Set()) {
   }
 
   // DeepSeek models sometimes emit native DSML/XML tool markup instead of the
-  // JSON protocol. Recover those calls before falling back to a text answer.
-  // Protocol-looking responses already returned above, so XML markup here is
-  // ordinary text rather than a malformed JSON envelope.
-  const xmlCalls = parseXmlToolCalls(raw, availableToolNames);
-  if (xmlCalls.length === 1) return { type: "tool_call", ...xmlCalls[0] };
-  if (xmlCalls.length > 1) return { type: "tool_calls", calls: xmlCalls };
+  // JSON protocol. Recover a whole-response invocation, suppress embedded
+  // calls rather than mining them from prose, and classify malformed vendor
+  // markup as empty so the bridge can retry without leaking it to the client.
+  const recoveredMarkup = recoverNativeToolMarkup(raw, availableToolNames);
+  if (recoveredMarkup) return recoveredMarkup;
 
   // Some models return a bare tool-call object without a type field, or a
   // final answer that is not JSON. Prefer a recognizable tool call; otherwise

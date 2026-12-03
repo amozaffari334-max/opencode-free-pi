@@ -6,6 +6,17 @@ import test from "node:test";
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
+test("package and bridge versions stay in sync", () => {
+  const packageVersion = JSON.parse(read("package.json")).version;
+  const lockfile = JSON.parse(read("package-lock.json"));
+  const bridgeVersion = /export const BRIDGE_VERSION = "([^"]+)";/.exec(
+    read("opencode-free/lib.mjs"),
+  )?.[1];
+  assert.equal(bridgeVersion, packageVersion);
+  assert.equal(lockfile.version, packageVersion);
+  assert.equal(lockfile.packages[""].version, packageVersion);
+});
+
 test("bootstrap installs OpenCode 2, not the OpenCode 1 installer", () => {
   const bootstrap = read("opencode-free/bootstrap.sh");
   assert.match(bootstrap, /https:\/\/opencode\.ai\/v2\/install/);

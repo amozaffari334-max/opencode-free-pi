@@ -432,6 +432,86 @@ test(
 );
 
 test(
+  "spaced doubled-pipe DSML becomes nod_browser tool_calls without streamed markup",
+  { timeout: 20_000 },
+  async (t) => {
+    const harness = await startHarness(t);
+    const dsml = `<| | DSML | | calls>
+<| | DSML | | invoke name="nod_browser">
+<| | DSML | | parameter name="action" string="true">share_screenshot</| | DSML | | parameter>
+<| | DSML | | parameter name="name" string="true">duck-ai</| | DSML | | parameter>
+</| | DSML | | invoke>
+</| | DSML | | calls>`;
+    const responses = [
+      dsml,
+      JSON.stringify({ type: "final", text: dsml }),
+      JSON.stringify({ type: "final", text: `\n\`\`\`xml\n${dsml}\n\`\`\`` }),
+    ];
+
+    harness.setPromptHandler((sessionId) => {
+      const upstream = responses.shift();
+      assert.ok(upstream, "the mock must have a DSML response for this request");
+      for (let index = 0; index < upstream.length; index += 7) {
+        harness.broadcast({
+          type: "session.text.delta",
+          data: { sessionID: sessionId, delta: upstream.slice(index, index + 7) },
+        });
+      }
+      harness.complete(sessionId, upstream);
+    });
+
+    for (const prompt of [
+      "native DSML",
+      "DSML wrapped as final text",
+      "fenced DSML wrapped as final text",
+    ]) {
+      const response = await chatRequest(harness, {
+        model: "mock-free",
+        messages: [{ role: "user", content: prompt }],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "nod_browser",
+              description: "Operate Nod's browser",
+              parameters: {
+                type: "object",
+                properties: {
+                  action: { type: "string" },
+                  name: { type: "string" },
+                },
+              },
+            },
+          },
+        ],
+        stream: true,
+      });
+      assert.equal(response.status, 200);
+      const frames = await readFrames(response);
+
+      assert.deepEqual(contentOf(frames), []);
+      assert.ok(!JSON.stringify(frames).includes("DSML"));
+      const calls = frames.flatMap(
+        (frame) => frame.choices?.[0]?.delta?.tool_calls ?? [],
+      );
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].function.name, "nod_browser");
+      assert.deepEqual(JSON.parse(calls[0].function.arguments), {
+        action: "share_screenshot",
+        name: "duck-ai",
+      });
+      assert.ok(
+        frames.some(
+          (frame) => frame.choices?.[0]?.finish_reason === "tool_calls",
+        ),
+      );
+      assert.ok(!frames.some((frame) => frame.error));
+    }
+    assert.equal(responses.length, 0);
+  },
+);
+
+test(
   "a malformed final-to-tool-call switch ends without leaking tool data",
   { timeout: 20_000 },
   async (t) => {
@@ -480,6 +560,51 @@ test(
     assert.ok(
       !frames.some((frame) => frame.choices?.[0]?.finish_reason === "tool_calls"),
     );
+  },
+);
+
+test(
+  "held angle-bracket text is released and still participates in stop filtering",
+  { timeout: 20_000 },
+  async (t) => {
+    const harness = await startHarness(t);
+    const cases = [
+      { text: "A <b>bold</b> answer", stop: undefined, expected: "A <b>bold</b> answer" },
+      { text: "KEEP X<Y DROP", stop: ["X<Y"], expected: "KEEP " },
+    ];
+    const responses = cases.map(({ text }) =>
+      JSON.stringify({ type: "final", text }),
+    );
+
+    harness.setPromptHandler((sessionId) => {
+      const upstream = responses.shift();
+      assert.ok(upstream);
+      const split = upstream.indexOf("<") + 1;
+      for (const chunk of [upstream.slice(0, split), upstream.slice(split)]) {
+        harness.broadcast({
+          type: "session.text.delta",
+          data: { sessionID: sessionId, delta: chunk },
+        });
+      }
+      harness.complete(sessionId, upstream);
+    });
+
+    for (const fixture of cases) {
+      const response = await chatRequest(harness, {
+        model: "mock-free",
+        messages: [{ role: "user", content: "angle bracket stream" }],
+        stream: true,
+        ...(fixture.stop ? { stop: fixture.stop } : {}),
+      });
+      assert.equal(response.status, 200);
+      const frames = await readFrames(response);
+      assert.equal(contentOf(frames).join(""), fixture.expected);
+      assert.ok(
+        frames.some((frame) => frame.choices?.[0]?.finish_reason === "stop"),
+      );
+      assert.ok(!frames.some((frame) => frame.error));
+    }
+    assert.equal(responses.length, 0);
   },
 );
 

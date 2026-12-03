@@ -601,6 +601,15 @@ function createStreamWriter(response, id, model, options = {}) {
   let closed = false;
   let reasoningEmitted = "";
   let textEmitted = "";
+  // The incremental JSON decoder may expose a final answer before the
+  // authoritative parser knows whether that answer is actually native
+  // XML/DSML tool markup. Hold a possible opening fence and every suffix that
+  // starts with '<' until finish() has classified the complete response. This
+  // prevents even a tag split across upstream deltas from reaching content.
+  let textInput = "";
+  let leadingTextPending = "";
+  let contentClassified = false;
+  let holdingPotentialMarkup = false;
   let blockedPromise = null;
   let blockedResolve = null;
 
@@ -698,6 +707,12 @@ function createStreamWriter(response, id, model, options = {}) {
     }
   };
 
+  const pushContentText = (text) => {
+    if (!text) return;
+    textInput += text;
+    emitContent(stopFilter.push(text));
+  };
+
   // Reasoning deltas arrive before the final JSON envelope, so they can be
   // forwarded immediately.
   const reasoning = (delta) => {
@@ -718,13 +733,59 @@ function createStreamWriter(response, id, model, options = {}) {
     );
   };
 
+  const leadingTextKind = () => {
+    const firstVisible = leadingTextPending.search(/\S/);
+    if (firstVisible === -1) return "wait";
+    const visible = leadingTextPending.slice(firstVisible);
+    if (visible[0] === "<") return "markup";
+    if (visible[0] !== "`") return "content";
+
+    const newline = visible.indexOf("\n");
+    if (newline === -1) {
+      const lower = visible.trimEnd().toLowerCase();
+      const possibleFences = ["```", "```xml", "```html"];
+      return possibleFences.some((fence) => fence.startsWith(lower))
+        ? "wait"
+        : "content";
+    }
+    if (!/^```(?:xml|html)?\s*$/i.test(visible.slice(0, newline))) {
+      return "content";
+    }
+    const fencedBody = visible.slice(newline + 1);
+    const firstBodyCharacter = fencedBody.search(/\S/);
+    if (firstBodyCharacter === -1) return "wait";
+    return fencedBody[firstBodyCharacter] === "<" ? "markup" : "content";
+  };
+
   // Answer text is decoded live by createIncrementalEnvelopeParser. Tool-call
   // envelopes never call this path; their arguments stay buffered until the
   // complete JSON has been parsed.
   const text = (delta) => {
     if (!delta || !writable()) return;
     start();
-    emitContent(stopFilter.push(delta));
+    if (holdingPotentialMarkup) return;
+
+    let value = delta;
+    if (!contentClassified) {
+      leadingTextPending += value;
+      const kind = leadingTextKind();
+      if (kind === "wait") return;
+      value = leadingTextPending;
+      leadingTextPending = "";
+      contentClassified = true;
+      if (kind === "markup") {
+        holdingPotentialMarkup = true;
+        return;
+      }
+    }
+
+    const markupIndex = value.indexOf("<");
+    if (markupIndex === -1) {
+      pushContentText(value);
+      return;
+    }
+    pushContentText(value.slice(0, markupIndex));
+    holdingPotentialMarkup = true;
   };
 
   const waitForDrain = async () => {
@@ -780,7 +841,7 @@ function createStreamWriter(response, id, model, options = {}) {
     }
 
     if (parsed.type === "tool_call" || parsed.type === "tool_calls") {
-      if (textEmitted) {
+      if (textEmitted || textInput.trim()) {
         // A malformed model response mixed final text with a tool call. Never
         // append tool-call arguments after already-streamed content.
         await fail({
@@ -791,6 +852,7 @@ function createStreamWriter(response, id, model, options = {}) {
         });
         return;
       }
+      leadingTextPending = "";
       const calls = parsed.type === "tool_call" ? [parsed] : parsed.calls;
       calls.forEach((call, index) => {
         enqueue(
@@ -825,8 +887,16 @@ function createStreamWriter(response, id, model, options = {}) {
         }),
       );
     } else {
+      const rawFinalText = String(parsed.text || "");
+      // Feed the authoritative suffix through the same stop filter. This both
+      // releases harmless held HTML/XML at completion and lets a stop sequence
+      // span the boundary immediately before a held '<'.
+      if (rawFinalText.startsWith(textInput)) {
+        pushContentText(rawFinalText.slice(textInput.length));
+      }
+      leadingTextPending = "";
       emitContent(stopFilter.finish());
-      const finalText = applyStopSequence(parsed.text || "", options.stop);
+      const finalText = applyStopSequence(rawFinalText, options.stop);
       // The authoritative answer normally extends the streamed preview. If a
       // malformed envelope produced a different answer, do not duplicate or
       // retract bytes that already reached the client.
@@ -851,6 +921,16 @@ function createStreamWriter(response, id, model, options = {}) {
     await endResponse();
   };
 
+  const resetTextPreview = () => {
+    // Safe for retries whose first attempt only produced held markup. If any
+    // text entered the stop filter, its state can no longer be rewound.
+    if (textEmitted || textInput) return false;
+    leadingTextPending = "";
+    contentClassified = false;
+    holdingPotentialMarkup = false;
+    return true;
+  };
+
   const fail = async (error) => {
     if (!started) return false;
     enqueue(
@@ -872,6 +952,7 @@ function createStreamWriter(response, id, model, options = {}) {
     text,
     finish,
     fail,
+    resetTextPreview,
     waitForDrain,
     isStarted: () => started,
     // Headers/reasoning may have been sent without any answer text. Only a
@@ -2207,7 +2288,10 @@ async function handleChat(request, response, body) {
   if (envelopeParser) {
     generationOptions.onTextDelta = (delta) => envelopeParser.push(delta);
     generationOptions.outputStarted = () => Boolean(streamWriter?.isStarted());
-    generationOptions.onRetry = () => envelopeParser.reset();
+    generationOptions.onRetry = () => {
+      envelopeParser.reset();
+      streamWriter?.resetTextPreview();
+    };
   }
   let clientClosed = false;
   const onClientClose = () => {
@@ -2265,6 +2349,7 @@ async function handleChat(request, response, body) {
         }
         await deleteSession(service, sessionId);
         if (envelopeParser) envelopeParser.reset();
+        streamWriter?.resetTextPreview();
         reasoningEffort = null;
         variant = undefined;
         sessionId = await createSession(service, model, undefined, projectDirectory);
@@ -2324,6 +2409,7 @@ async function handleChat(request, response, body) {
       // retry in a fresh session so the model does not see the empty attempt.
       await deleteSession(service, sessionId);
       if (envelopeParser) envelopeParser.reset();
+      streamWriter?.resetTextPreview();
       if (streamWriter?.isStarted()) {
         // Reasoning from the first attempt is already on the wire. Keep the
         // client's reasoning sequence contiguous by dropping retry reasoning;
@@ -2369,7 +2455,10 @@ async function handleChat(request, response, body) {
         `request ${requestId} incremental parser saw conflicting response types; final parser remains authoritative`,
       );
     }
-    if (parsed.type === "final") {
+    if (parsed.type === "final" && !streamWriter) {
+      // Streaming applies stops inside createStreamWriter, after any held XML
+      // suffix has been fed through the incremental stop filter. Cutting here
+      // would make a stop sequence that spans the held '<' impossible to see.
       parsed = { ...parsed, text: applyStopSequence(parsed.text, stop) };
     }
     const recoveredXml =
